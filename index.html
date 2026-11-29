@@ -77,7 +77,7 @@ table.t{width:100%;border-collapse:collapse;font:12px var(--mono)}table.t th{col
 .set-pop{position:fixed;top:112px;right:16px;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 130px);overflow:auto;background:var(--panel);border:1px solid #2a3547;border-radius:14px;padding:14px;z-index:70;box-shadow:0 20px 60px #000c;display:none}.set-pop.on{display:block}
 .set-pop label.note{display:block;margin:10px 0 4px;font:10px var(--mono);letter-spacing:1px;text-transform:uppercase}.set-pop .ctl{width:100%}
 /* ---------- signal cards (ORBIT layout) ---------- */
-#sigActive,.signals{display:grid;grid-template-columns:repeat(auto-fill,minmax(370px,1fr));gap:14px;padding:0}
+#sigActive,.signals{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px;padding:0}
 .signal-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;position:relative;overflow:hidden;display:flex;flex-direction:column;gap:10px}
 .signal-card.buy{border-left:3px solid var(--green)}.signal-card.sell{border-left:3px solid var(--red)}.signal-card.win{box-shadow:inset 0 0 0 1px #12614a,0 0 22px #10B98114}.signal-card.loss{box-shadow:inset 0 0 0 1px #7a2a36}
 .signal-card.just-arrived{animation:arr 2.4s ease-out}@keyframes arr{0%{box-shadow:0 0 0 2px var(--cyan),0 0 30px #3DD6E866}100%{box-shadow:0 0 0 0 transparent}}
@@ -251,6 +251,32 @@ table.t tr.cur td{background:#141b27;color:var(--text)}
 .badge.mcat{background:rgba(250,204,21,.14);color:#FACC15;border:1px solid rgba(250,204,21,.35)}
 .badge.ss{background:linear-gradient(90deg,#F59E0B,#EF4444);color:#fff;font-weight:800;letter-spacing:1px}
 #catChips{margin-bottom:4px}
+
+/* compact live-feed card: identity line + model + evidence + the engine's take (the full card opens on click) */
+.signal-card.compact{padding:10px 12px 11px;gap:4px;cursor:pointer;min-width:0}
+.signal-card.compact:focus-visible{outline:2px solid var(--cyan,#3DD6E8);outline-offset:2px}
+.signal-card.compact .cc-top{display:flex;align-items:center;gap:3px 5px;flex-wrap:wrap;min-width:0}
+.signal-card.compact .cc-top .nm{font:700 14.5px var(--mono);white-space:nowrap;cursor:pointer}
+.signal-card.compact .cc-top .badge{margin:0;flex:none;white-space:nowrap}
+.signal-card.compact .cc-px{margin-left:auto;font:11px var(--mono);color:var(--muted);white-space:nowrap;text-align:right;padding-left:6px;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.signal-card.compact .cc-px b{font-weight:700}
+.signal-card.compact .cc-model{font:700 14px/1.3 var(--sans,system-ui);color:var(--text,#E6EDF7);overflow-wrap:anywhere}
+.signal-card.compact .cc-ev{font-size:12.5px;line-height:1.4;color:#B6C3D6;overflow-wrap:anywhere}
+.signal-card.compact .cc-take{font-size:12.5px;line-height:1.4;color:#8FA2BC;font-style:italic;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.signal-card.compact.buy .cc-model{color:#BFF3D6}.signal-card.compact.sell .cc-model{color:#FAC9D0}
+@media(max-width:480px){.signal-card.compact .cc-px{font-size:10.5px}}
+
+.warn.pf-line{padding:6px 10px;font-size:12px;margin-bottom:8px;line-height:1.35}
+.filter-bar .fmore{flex:0 0 auto}.filter-bar .fmore>summary{list-style:none;cursor:pointer;font:600 12.5px var(--sans);color:var(--muted);padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);user-select:none}
+.filter-bar .fmore>summary::-webkit-details-marker{display:none}.filter-bar .fmore>summary::after{content:' ▾'}.filter-bar .fmore[open]>summary::after{content:' ▴'}.filter-bar .fmore.on>summary{color:var(--cyan,#3DD6E8);border-color:#24435f}
+.filter-bar .fmore[open]{flex:1 1 100%;order:9}.filter-bar .fmore .fgrid{display:flex;flex-wrap:wrap;gap:8px;padding-top:8px}.filter-bar .fmore .fgrid .ctl{flex:1 1 150px;min-width:0}
+
+.signal-card .badge.top{background:#2d2508;color:#F6D66B;border:1px solid #6b5a17}
+.basis.story{display:block;margin:6px 0 2px}.basis.story>summary{cursor:pointer;list-style:none;font-size:12.5px;line-height:1.45}.basis.story>summary::-webkit-details-marker{display:none}
+.basis.story>summary>span{font:700 10px var(--mono);letter-spacing:.08em;color:#8593A8;margin-right:6px}.basis.story>summary>em{font-style:normal;color:#E7B04C}
+ul.slinks{list-style:none;margin:6px 0 4px;padding:0;display:flex;flex-direction:column;gap:3px;font-size:12.5px}ul.slinks li{display:grid;grid-template-columns:18px 150px 1fr;gap:6px;align-items:baseline}
+ul.slinks li i{font-style:normal;font-weight:700;text-align:center}ul.slinks i.ok{color:var(--green)}ul.slinks i.half{color:#E7B04C}ul.slinks i.no{color:var(--red)}ul.slinks i.na{color:var(--muted)}ul.slinks li span{color:#9FB0C6;overflow-wrap:anywhere}
+@media(max-width:480px){ul.slinks li{grid-template-columns:18px 1fr}ul.slinks li span{grid-column:2}}
 </style>
 </head>
 <body>
@@ -292,17 +318,20 @@ table.t tr.cur td{background:#141b27;color:var(--text)}
       <section id="v-sigs">
         <div id="sigTop"></div>
         <div class="filter-bar">
-          <input class="ctl" id="fSearch" placeholder="Search coin…" style="width:140px">
+          <input class="ctl" id="fSearch" placeholder="Search coin…" style="flex:1 1 130px;min-width:0">
+          <details class="fmore" id="fMore"><summary>Filters<span id="fMoreN"></span></summary><div class="fgrid">
+          <select class="ctl" id="fSort" title="Sort order"><option value="t">Newest first</option><option value="score">Highest evidence</option><option value="rr">Best R:R</option><option value="prec">Best setup story first</option></select>
           <select class="ctl" id="fDir"><option value="">Long + Short</option><option value="1">Long only</option><option value="-1">Short only</option></select>
           <select class="ctl" id="fCls"><option value="">Class A + B</option><option value="A">Class A only</option><option value="B">Class B only</option></select>
           <select class="ctl" id="fGrade"><option value="">Any grade</option><option value="S">Grade S</option><option value="A">Grade A+</option><option value="B">Grade B+</option></select>
           <select class="ctl" id="fHtf"><option value="">Any timeframe alignment</option><option value="ALIGNED">HTF aligned</option><option value="MIXED">HTF mixed</option><option value="UNKNOWN">HTF unknown</option></select>
+          <select class="ctl" id="fStory" title="How complete the setup story is"><option value="">Any setup story</option><option value="62">Solid story or better (62+)</option><option value="80">Complete story only (80+)</option></select>
           <select class="ctl" id="fConv"><option value="">Any conviction</option><option value="HIGH_CONVICTION">High conviction</option><option value="STANDARD">Standard +</option></select>
           <select class="ctl" id="fEng"><option value="">Any engine</option></select>
           <select class="ctl" id="fTf"><option value="">Any detection timeframe</option><option value="1m">1m (momentum + engines)</option><option value="3m">3m candles (engines)</option><option value="5m">5m candles (engines)</option><option value="15m">15m candles (engines)</option><option value="30m">30m candles (engines)</option><option value="1h">1h candles (engines)</option><option value="4h">4h candles (engines)</option><option value="12h">12h candles (engines)</option><option value="1d">Daily candles (engines)</option></select>
           <select class="ctl" id="fVenue"><option value="">All exchanges</option><option value="F">Binance USDT-M futures</option><option value="S">Binance spot</option><option value="B">Bybit USDT futures</option></select>
-          <select class="ctl" id="fSort"><option value="t">Newest first</option><option value="score">Highest evidence</option><option value="rr">Best R:R</option></select>
-          <span class="note" id="sigSub" style="margin-left:auto"></span>
+          </div></details>
+          <span class="note" id="sigSub" style="flex:1 0 100%;margin:0;font-size:11.5px"></span>
         </div>
         <div class="tfchips" id="catChips"></div>
         <div class="tfchips" id="tfChips"></div>
@@ -5681,6 +5710,162 @@ function liqStance(led,dir,o){
 }
 if(typeof module!=='undefined') module.exports={LIQ,liqState,liquidityLedger,liqStance};
 
+/* ===== src/engine/mi_brief.js ===== */
+'use strict';
+/* ============================================================================================================================
+   mi_brief.js — the THREE LINES of a compact signal card (pure, no DOM; every word comes from a field the engines already produced — nothing is invented here).
+     line 1 · MODEL     the ICT / SMC structure the setup follows, as a chain of its parts:  "Liquidity Sweep + MSS + FVG · ICT 2022"
+     line 2 · EVIDENCE  the 2–3 facts that matter most:                                      "swept previous-day low with displacement · London kill zone · HTF aligned"
+     line 3 · TAKE      one sentence: conviction, quality, reward, what is expected, what to watch:   "High conviction · quality 71 · R:R 1:2.6 — expects a run to the buy-side pool. Watch: book thin above"
+   Everything deeper (entry zone, stop, targets, sizing, full evidence, gates, lifecycle) stays on the full card, which opens when a card is clicked.
+   ============================================================================================================================ */
+const BR_NAME={SB:'Silver Bullet',RSG:'Raid → Shift → Gap',JUDAS:'Judas Swing',CRT:'Candle Range Theory',OTE:'OTE',UNICORN:'Unicorn',ICT2022:'ICT 2022',TURTLE:'Turtle Soup',MITIGATION:'Mitigation Block',AMD:'AMD / PO3'};
+/* the parts of a setup in the order a trader reads them: the raid, the shift, the push, the footprint it leaves, the entry band */
+const BR_ORDER=['Liquidity Sweep','CHoCH','MSS','BOS','Displacement','FVG','OB','Breaker','OTE'];
+const BR_WORDS=[['Liquidity Sweep',/\b(sweep|swept|raid|raided|liquidity grab|stop run)\b/i],['Displacement',/\bdisplace(ment|d)\b/i],['FVG',/fair[- ]value gap|\bFVG\b|imbalance/i],['OB',/order[- ]block|\bOB\b/i],['Breaker',/\bbreaker\b/i],['OTE',/\bOTE\b|optimal trade entry/i]];
+const BR_KZ=['','Asia','London','New York AM','London close','New York PM'];
+const BR_CONV={Prime:'High conviction',Strong:'Good conviction',Fair:'Moderate conviction',Weak:'Low conviction'}, BR_GRADE={S:'Top conviction',A:'High conviction',B:'Moderate conviction',C:'Low conviction'};
+const _bt=(x,n)=>{ x=String(x==null?'':x).replace(/\s+/g,' ').trim(); if(x.length<=n) return x; let c=x.slice(0,n-1); const sp=c.lastIndexOf(' '); if(sp>n*.6) c=c.slice(0,sp); const op=c.lastIndexOf('('); if(op>=0&&c.indexOf(')',op)<0) c=c.slice(0,op); return c.replace(/[\s,;:(·—\/-]+$/,'')+'…'; };   /* cut at a word, never inside a bracket */
+/* "the move that just failed is expected to reverse down toward the middle" → "expects to reverse down toward the middle"; a leading "Model name:" is dropped */
+function briefExpect(t){ t=String(t==null?'':t).replace(/\s+/g,' ').trim().replace(/^[A-Z][A-Za-z0-9 \/&'’-]{2,40}:\s+/,'').replace(/\.$/,''); if(!t) return ''; const m=t.match(/\b(?:is|are|was|will be) expected to\b\s*(.*)$/i); if(m&&m[1]) return 'expects to '+m[1]; return /^expect/i.test(t)?t:'expects '+t; }
+
+/* the parts of one engine hit: structured meta first (reliable), then the words of its own evidence lines */
+function briefParts(h){
+  const out=[]; if(!h) return out; const m=h.meta||{}, txt=(h.evidence||[]).join(' ; ')+' ; '+(h.setup||''), add=k=>{ if(out.indexOf(k)<0) out.push(k); };
+  if(m.sweep||m.sweepKind||m.model==='TURTLE'||m.model==='JUDAS'||m.model==='CRT'||m.model==='AMD') add('Liquidity Sweep');
+  if(m.mss===true) add('MSS'); else if(typeof m.shift==='string'&&m.shift) add(/choch/i.test(m.shift)?'CHoCH':/bos/i.test(m.shift)?'BOS':'MSS');
+  if(m.fvg||m.gap||m.model==='SB') add('FVG'); if(m.breaker) add('Breaker'); if(m.band||m.model==='OTE') add('OTE');
+  if(m.block&&m.model!=='MITIGATION') add('OB'); if(typeof m.zone==='string'){ if(/ob|order/i.test(m.zone)) add('OB'); else if(/fvg|gap|imb/i.test(m.zone)) add('FVG'); }
+  if(h.id==='E70') add('OB');
+  BR_WORDS.forEach(([k,re])=>{ if(re.test(txt)) add(k); });
+  if(!out.some(k=>k==='MSS'||k==='CHoCH'||k==='BOS')){ if(/\bchoch\b|change of character/i.test(txt)) add('CHoCH'); else if(/\bBOS\b|break of structure/i.test(txt)) add('BOS'); else if(/\bMSS\b|market structure shift|shift of structure|structure shifted/i.test(txt)) add('MSS'); }
+  if(out.indexOf('MSS')>=0&&out.indexOf('CHoCH')>=0) out.splice(out.indexOf('CHoCH'),1);               /* one name for one idea */
+  return out;
+}
+/* line 1 — "Liquidity Sweep + MSS + FVG · ICT 2022": the firing engine's parts first, then what the agreeing engines add, at most three, always in reading order */
+function briefModel(s){
+  const e=s&&s.eng; if(!e) return s&&s.label?_bt(s.label,46):'';
+  const hits=[e].concat((s.engines||[]).filter(h=>h&&h.id!==e.id&&(h.dir==null||h.dir===s.dir))), main=briefParts(e), pick=main.slice(0,3);
+  hits.slice(1).forEach(h=>briefParts(h).forEach(k=>{ if(pick.length<3&&pick.indexOf(k)<0) pick.push(k); }));
+  pick.sort((a,b)=>BR_ORDER.indexOf(a)-BR_ORDER.indexOf(b));
+  const mm=e.meta&&e.meta.model, nm=mm&&BR_NAME[mm]?BR_NAME[mm]:(mm&&/\s/.test(mm)?String(mm).trim():null);
+  if(pick.length){ const chain=pick.join(' + '); return nm&&chain.toLowerCase().indexOf(nm.toLowerCase())<0?chain+' · '+nm:chain; }
+  const b=typeof basisLine==='function'?basisLine(s):null;                                              /* not an ICT / SMC structure: the school and its model, e.g. "EMA 99 / 200 cross · golden cross" */
+  if(b){ const first=b.main+(b.extra&&b.extra[0]?' + '+b.extra[0]:''), tok=x=>String(x||'').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), have=tok(first), add=x=>x&&tok(x).length&&!tok(x).every(w=>have.indexOf(w)>=0);   /* a model whose every word is already in the school's name adds nothing */
+    const more=add(nm)?nm:(add(b.model)?b.model:null); return _bt(more?first+' · '+more:first,52); }
+  return _bt(e.setup||e.name||'',46);
+}
+/* line 2 — the facts that matter, strongest first, at most three */
+function briefEvidence(s){
+  const out=[], add=x=>{ x=_bt(x,60); if(x&&out.length<3&&out.indexOf(x)<0) out.push(x); }, up=s.dir>0, e=s.eng||{}, m=e.meta||{}, raid=s.liq&&s.liq.raid, KT=typeof KIND_TXT!=='undefined'?KIND_TXT:{};
+  const mine=raid&&raid.txt&&(raid.dir==null||raid.dir===s.dir)&&!(raid.again>0), disp=(mine&&raid.disp)||/\bdisplace(ment|d)\b/i.test((e.evidence||[]).join(' '));   /* a raid the other way, or a repeated one, is not support — it is a caution (see the take) */
+  if(mine) add('swept '+raid.txt+(disp?' with displacement':'')); else if(m.sweep&&m.sweep.kind) add('swept '+(KT[m.sweep.kind]||'a liquidity level')+(disp?' with displacement':'')); else if(disp) add('displacement away from the zone');
+  const loc=s.loc||{}; if(loc.sb) add('Silver Bullet window'); else if(loc.kz&&BR_KZ[loc.kz]) add(BR_KZ[loc.kz]+' kill zone');
+  if(s.htfTag==='ALIGNED') add('HTF aligned'); else if(s.htfTag==='CONFLICT') add('HTF against it'); else if(s.htfTag==='MIXED') add('HTF mixed');
+  if(loc.pd!=null&&isFinite(loc.pd)){ if(up&&loc.pd<.45) add('entry in discount'); else if(!up&&loc.pd>.55) add('entry in premium'); }
+  const mi=s.micro; if(mi&&mi.checked&&mi.checked.length&&!(mi.soft&&mi.soft.length)&&mi.pts>0) add('book & tape agree');
+  const rv=s.facts&&s.facts.rv5; if(rv>=2) add('volume ×'+rv.toFixed(1));
+  if(out.length<2&&e.evidence&&e.evidence[0]) add(e.evidence[0]);
+  if(!out.length&&s.why&&s.why[0]) add(s.why[0].txt);
+  return out;
+}
+/* line 3 — one honest sentence: conviction · quality · reward — what it expects — what to watch */
+function briefTake(s){
+  const uq=s.uq, st=s.story&&s.story.score!=null?s.story:null, word=(uq&&BR_CONV[uq.tier])||BR_GRADE[s.grade]||'Conviction not rated', tp=s.plan&&s.plan.tps&&s.plan.tps[1], head=[];
+  if(s.ss) head.push('SS-grade'); if(st) head.push(st.tier+' '+st.score); else if(!s.ss) head.push(word);              /* the headline is the setup story when there is one, else the conviction word */
+  if(uq&&isFinite(uq.score)) head.push('quality '+uq.score); if(tp&&isFinite(tp.r)) head.push('R:R 1:'+tp.r.toFixed(1));
+  const mb=typeof methodBasis==='function'?methodBasis(s):null, exp=(mb&&mb.prediction)||(s.mind&&s.mind.next&&s.mind.next[0])||null;
+  let watch=null; if(s.cls==='B'&&s.missing&&s.missing[0]) watch=s.missing[0]; else if(s.liq&&s.liq.flags&&s.liq.flags[0]) watch=s.liq.flags[0]; else if(s.micro&&s.micro.soft&&s.micro.soft[0]) watch=s.micro.soft[0]; else if(s.htfTag==='MIXED') watch='higher timeframes are mixed'; else if(s.htfTag==='UNKNOWN') watch='no higher-timeframe data';
+  let t=head.join(' · ')+(exp?' — '+_bt(briefExpect(exp),84):'')+(watch?'. Watch: '+_bt(String(watch).replace(/^Not confirmed:\s*/i,'').replace(/\.$/,''),56):'');
+  return _bt(t,170);
+}
+/* the whole brief of a signal (a pipeline test signal says so instead of pretending to be a setup) */
+function cardBrief(s){
+  if(!s) return {model:'',ev:[],take:''};
+  if(s.src==='test') return {model:'Pipeline test signal',ev:['not produced by the evidence engine · excluded from every statistic'],take:''};
+  let model='', ev=[], take=''; try{ model=briefModel(s); }catch(e){ model=_bt(s.label||s.etype||'',46); } try{ ev=briefEvidence(s); }catch(e){ ev=[]; } try{ take=briefTake(s); }catch(e){ take=''; }
+  return {model:model||_bt(s.etype||s.label||'Signal',46),ev,take};
+}
+if(typeof module!=='undefined') module.exports={BR_NAME,BR_ORDER,briefParts,briefModel,briefEvidence,briefTake,cardBrief};
+
+/* ===== src/engine/mi_story.js ===== */
+'use strict';
+/* ============================================================================================================================
+   mi_story.js — THE SETUP STORY: an explainable precision check of whether a signal tells the complete story of an institutional (ICT / SMC) trade.
+
+   A high-quality setup is not one loud indicator — it is a sequence in which every link is present and in the right order:
+     1 RAID      resting liquidity on the far side was taken (the manipulation that fuels the move) — a first raid counts fully, a repeated raid of the same pool counts little (its orders are gone)
+     2 SHIFT     structure changed in the trade's direction and left a displacement (a real shift, not a wiggle)
+     3 ARRAY     the entry sits in an imbalance / order block / OTE band, on the right side of the dealing range (a long in discount, a short in premium)
+     4 HTF       the higher timeframes agree (or at least do not object)
+     5 FLOW      the live order book and trade tape back the trade
+     6 TARGET    the targets sit on real levels / liquidity pools, not on arbitrary multiples of the stop
+     7 TIMING    it happens in the window where the moves of the day are made (kill zone / Silver Bullet)
+   Each link is judged 0 · ½ · 1 from fields the engines already produced — or "not applicable" (a trend-continuation model has no raid to expect; with no data a link is left out, never guessed).
+   The story score is the weighted share of the applicable links that are present (0–100).  It is a RANKING of how complete the case is — not a probability of winning.  Whether it predicts anything is measured in Performance (by story tier)
+   and, when the optional minimum is on, in the held-back audit; until those show it, treat it as a hypothesis.
+   ============================================================================================================================ */
+const STORY_W={raid:20,shift:20,array:15,htf:15,flow:10,target:10,time:10};
+const STORY_NAME={raid:'Liquidity raid',shift:'Structure shift',array:'Entry array',htf:'Higher timeframes',flow:'Order flow',target:'Targets on real levels',time:'Timing window'};
+const STORY_ORDER=['raid','shift','array','htf','flow','target','time'];
+const STORY_TIERS=[[80,'Complete story'],[62,'Solid story'],[45,'Partial story'],[0,'Thin story']];
+const STORY_MIN_LINKS=4;                          /* fewer applicable links than this: no score (too little to judge) */
+const _fin=x=>typeof x==='number'&&isFinite(x);
+function storyBucket(score){ return score==null||!_fin(score)?null:score>=80?'80+ Complete':score>=62?'62–79 Solid':score>=45?'45–61 Partial':'under 45 Thin'; }
+function storyTier(score){ if(score==null||!_fin(score)) return null; return STORY_TIERS.find(t=>score>=t[0])[1]; }
+
+function setupStory(s){
+  const out={score:null,tier:null,links:[],missing:[],n:0}; if(!s||!s.dir) return out;
+  const up=s.dir>0, e=s.eng||null, m=(e&&e.meta)||{}, parts=(typeof briefParts==='function'&&e)?briefParts(e).concat(((s.engines||[]).filter(h=>h&&h.id!==e.id&&(h.dir==null||h.dir===s.dir))).reduce((a,h)=>a.concat(briefParts(h)),[])):[], has=k=>parts.indexOf(k)>=0;
+  const L=(k,v,txt)=>out.links.push({k,name:STORY_NAME[k],v:v==null?null:v,txt:String(txt||'')});
+  /* 1 · RAID */
+  { const r=s.liq&&s.liq.raid, expect=(e&&e.cluster==='SMC')||has('Liquidity Sweep')||(r&&r.dir===s.dir);
+    if(r&&r.dir!=null&&r.dir!==s.dir) L('raid',0,'liquidity was raided the other way and has not been answered');
+    else if(r&&r.dir===s.dir){ const again=r.again|0, age=_fin(r.age)?r.age:null;
+      if(again>0) L('raid',.25,'raided '+r.txt+' — but it had already been raided '+again+' time'+(again===1?'':'s')+' before, so most of its orders are gone');
+      else if(age!=null&&age>20) L('raid',.5,'raided '+r.txt+' '+age+' bars ago — an old raid');
+      else L('raid',r.disp?1:.75,'raided '+r.txt+' for the first time'+(r.disp?', then displacement':', no displacement yet')); }
+    else if(m.sweep||m.sweepKind||has('Liquidity Sweep')) L('raid',.6,'the setup describes a sweep, but the liquidity ledger did not rank it');
+    else L('raid',expect?0:null,expect?'no raid of resting liquidity before the entry':'trend-continuation model — no raid expected'); }
+  /* 2 · SHIFT */
+  { const shift=has('MSS')||has('CHoCH')||has('BOS'), disp=has('Displacement')||(s.liq&&s.liq.raid&&s.liq.raid.disp&&s.liq.raid.dir===s.dir)||m.mss===true;
+    if(shift&&disp) L('shift',1,(has('CHoCH')?'CHoCH':has('BOS')?'BOS':'MSS')+' with displacement');
+    else if(shift) L('shift',.5,(has('CHoCH')?'CHoCH':has('BOS')?'BOS':'MSS')+' but no displacement seen');
+    else if(disp) L('shift',.5,'displacement without a named structure shift');
+    else L('shift',0,'no structure shift or displacement in the evidence'); }
+  /* 3 · ARRAY */
+  { const zone=has('FVG')||has('OB')||has('Breaker')||has('OTE'), pd=s.loc&&_fin(s.loc.pd)?s.loc.pd:null, right=pd==null?null:(up?pd<=.5:pd>=.5), wrong=pd==null?false:(up?pd>.62:pd<.38);
+    if(wrong) L('array',0,'entry in '+(up?'premium':'discount')+' for a '+(up?'long':'short')+' ('+Math.round(pd*100)+'% of the dealing range)');
+    else if(zone&&right) L('array',1,'entry in an '+(has('OB')?'order block':has('Breaker')?'breaker':has('OTE')?'OTE band':'imbalance')+', '+(up?'in discount':'in premium'));
+    else if(zone) L('array',.75,'entry in an imbalance / block; the dealing-range position is '+(pd==null?'unknown':'neutral'));
+    else if(right) L('array',.5,(up?'in discount':'in premium')+' but no imbalance or block marks the entry');
+    else L('array',pd==null&&!zone?null:.25,'no imbalance / block under the entry'+(pd==null?'':', range position neutral')); }
+  /* 4 · HTF */
+  { const h=s.htfTag; if(h==='ALIGNED') L('htf',1,'higher timeframes aligned'); else if(h==='MIXED') L('htf',.5,'higher timeframes mixed'); else if(h==='CONFLICT') L('htf',0,'higher timeframes oppose the trade'); else L('htf',null,'no higher-timeframe data'); }
+  /* 5 · FLOW */
+  { const mi=s.micro; if(!mi||!mi.checked||!mi.checked.length) L('flow',null,'order book / tape not available for this market');
+    else if(mi.hard) L('flow',0,'order book / tape against the trade'); else if(mi.soft&&mi.soft.length) L('flow',.25,'order book / tape lean against it: '+mi.soft[0]); else L('flow',mi.pts>0?1:.5,mi.pts>0?'order book and tape agree':'order book and tape are neutral'); }
+  /* 6 · TARGET */
+  { const tps=(s.plan&&s.plan.tps)||[]; if(!tps.length) L('target',null,'no targets'); else{ const real=tps.filter(x=>x&&x.src&&!/projection/i.test(x.src)).length;
+      L('target',real>=2?1:real===1?.6:.25,real>=2?real+' of '+tps.length+' targets sit on real levels / pools':real===1?'only target 1 sits on a real level':'targets are risk multiples — no chart level found in range'); } }
+  /* 7 · TIMING (intraday only — for 4h and above the hour of the day says little) */
+  { const tf=s.tf||'1m', slow=/^(4h|12h|1d)$/.test(tf), loc=s.loc||{}; if(slow) L('time',null,'timing window not applied on '+tf);
+    else if(loc.sb) L('time',1,'inside a Silver Bullet window'); else if(loc.kz===2||loc.kz===3||loc.kz===5) L('time',1,'inside the '+['','','London','New York AM','','New York PM'][loc.kz]+' kill zone'); else if(loc.kz===4) L('time',.6,'London close'); else if(loc.kz===1) L('time',.4,'Asia session (range-building hours)'); else L('time',0,'outside the London / New York kill zones'); }
+  /* score: the weighted share of the applicable links */
+  let num=0,den=0,n=0; out.links.forEach(l=>{ if(l.v==null) return; num+=STORY_W[l.k]*l.v; den+=STORY_W[l.k]; n++; }); out.n=n;
+  out.links.sort((a,b)=>STORY_ORDER.indexOf(a.k)-STORY_ORDER.indexOf(b.k));
+  out.missing=out.links.filter(l=>l.v!=null&&l.v<.5).sort((a,b)=>STORY_W[b.k]-STORY_W[a.k]).map(l=>l.name.toLowerCase());
+  if(n>=STORY_MIN_LINKS&&den>0){ out.score=Math.round(num/den*100); out.tier=storyTier(out.score); }
+  return out;
+}
+/* the stored, compact form (a signal keeps this): score, tier, the link states and the short reasons */
+function storyCompact(st){ return st?{score:st.score,tier:st.tier,n:st.n,missing:st.missing.slice(0,3),links:st.links.map(l=>({k:l.k,v:l.v,txt:typeof _bt==='function'?_bt(l.txt,90):String(l.txt).slice(0,90)}))}:null; }
+/* one number to sort by: the story first (60 %), the unified quality second (40 %); whichever is missing, the other alone; neither: the evidence score */
+function precRank(s){ const st=s&&s.story&&s.story.score!=null?s.story.score:null, q=s&&s.uq&&_fin(s.uq.score)?s.uq.score:null; return st!=null&&q!=null?.6*st+.4*q:st!=null?st:q!=null?q:(s&&_fin(s.score)?s.score:0); }
+/* the "top setup" mark of the feed: a complete story, every confirmation present (class A) and a quality of at least Strong (55) — a pointer to where to look first, not a promise */
+function isTopSetup(s){ return !!(s&&s.src!=='test'&&s.story&&s.story.score!=null&&s.story.score>=80&&(s.cls||'A')==='A'&&(!s.uq||s.uq.score>=55)); }
+if(typeof module!=='undefined') module.exports={precRank,isTopSetup,STORY_W,STORY_NAME,STORY_ORDER,STORY_TIERS,STORY_MIN_LINKS,storyBucket,storyTier,setupStory,storyCompact};
+
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
    SIGNAL REGISTRY · OUTCOME SIMULATION · CALIBRATION · PERFORMANCE (pure, no DOM)
@@ -5864,7 +6049,7 @@ Registry.prototype.add=function(sig,preset){
   sig.id=sig.id||('S'+(++this.seq)+'-'+sig.sym+'-'+sig.t); const ex=this.byId(sig.id); if(ex) return ex;
   sig.preset=preset||sig.preset; this.lastKey[sig.sym+'|'+sig.dir+'|'+(sig.preset||'')]=sig.t;
   sig.trade=newTrade(sig); const tr=sig.trade; tr.score=sig.score; tr.src=sig.src||'live'; tr.preset=sig.preset; tr.tf=sig.tf||presetTf(sig.preset); tr.peer=sig.mind&&sig.mind.peer?sig.mind.peer.state:null; tr.dom=sig.mind&&sig.mind.peer?sig.mind.peer.dom:null; tr.dir=sig.dir; tr.cond=sig.cond; tr.stage=sig.stage; tr.tier=sig.tier; tr.top=sig.top;
-  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null;
+  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null;
   sig.events=[{t:sig.t,k:'signal',txt:(sig.etype||'Signal')+' generated · '+(sig.dir>0?'LONG':'SHORT')+' · evidence '+Math.round(sig.score)}];
   this.sigs.push(sig);
   /* over the cap: make room from the oldest CLOSED class-B signals first (they are the many), then the oldest closed ones — open signals and the rarer class-A history are kept */
@@ -5891,6 +6076,66 @@ Registry.prototype.dump=function(){ return JSON.stringify({seq:this.seq,sigs:thi
 Registry.prototype.load=function(txt){ try{ const o=JSON.parse(txt); this.seq=o.seq||0; this.sigs=o.sigs||[]; this.alerts=o.alerts||[]; this.lastKey=o.lastKey||{}; return true; }catch(e){ return false; } };
 
 if(typeof module!=='undefined') module.exports={kellyFraction,TRK,costFor,isOos,foldPerf,chrono,newTrade,stepTrade,simulateTrade,newAlert,stepAlert,alertThreshold,alertHit,perf,groupPerf,alertStats,calibration,confidenceFor,calBucket,calLabel,paperAccount,monteCarlo,Registry,maxDrawdownR,CAL_EDGES};
+
+/* ===== src/backend/mi_audit.js ===== */
+'use strict';
+/* ============================================================================================================================
+   mi_audit.js — the HELD-BACK AUDIT: what would have happened to the setups the gates kept out.
+
+   Every gate that blocks a setup is a bet that the setup would have lost.  Whether the bet is right can only be seen by following the blocked setups: the plan the engine had (entry, stop, three targets) is
+   kept as a SHADOW trade and stepped over the following 1-minute candles by the very same tracker (stepTrade) that judges the real signals — next-open fill, a candle that touches stop and target counts as the
+   stop, partial targets, trailing stop, costs.  The result per gate: how many blocked setups reached target 1, their average R if they had been taken, and a plain reading:
+     · a gate whose blocked setups would have WON (average R clearly positive) is costing opportunities — it is a candidate for loosening;
+     · a gate whose blocked setups would have LOST (clearly negative) is earning its place;
+     · too few closed shadows to say anything is said as such.
+   One shadow per (market · side · timeframe · gate) at a time, so a setup that is blocked candle after candle counts once.  A setup blocked by several gates is counted under the first that blocked it.
+   Nothing here changes a decision.  Shadows are hypothetical (nobody traded them), open shadows are not saved across a page reload, only closed ones are.
+   ============================================================================================================================ */
+const AUDIT={open:[],done:[],openCap:160,doneCap:600,seq:0,minN:20,edge:.15,added:0,deduped:0,dropped:0};
+const AUDIT_GROUPS={
+  htf:'Higher-timeframe structure opposed', late:'Late long on a pumped coin', tier:'Conviction below the preset', prec:'Precision mode (second confirmation)', lead:'BTC moving against the trade',
+  micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum'
+};
+/* sig: a signal-shaped object with a plan, or a function that builds one (called only when the shadow will really be recorded) */
+function auditAdd(sig,rec,dir,tf,grp,why){
+  const k=rec.sym+'|'+dir+'|'+tf+'|'+grp; if(AUDIT.open.some(x=>x.k===k)){ AUDIT.deduped++; return false; }
+  if(AUDIT.open.length>=AUDIT.openCap){ AUDIT.dropped++; return false; }
+  const s=typeof sig==='function'?sig():sig, p=s&&s.plan; if(!p||!isFinite(p.sl)||!p.tps||p.tps.length<3||!p.tps.every(x=>x&&isFinite(x.p))) return false;
+  const sh={id:'sh'+(++AUDIT.seq),sym:rec.sym,dir,t:s.t,tf,tier:s.tier,fund:s.fund,plan:{sl:p.sl,tps:p.tps}};
+  const tr=newTrade(sh); tr.tf=tf; AUDIT.open.push({k,grp,why:String(why||'').slice(0,140),sym:rec.sym,dir,tf,cls:s.cls||null,grade:s.grade||null,uq:s.uq?s.uq.score:null,cat:rec.cat||'crypto',t:s.t,tr}); AUDIT.added++; return true;
+}
+/* one finished 1-minute candle of a market */
+function auditStep(sym,bar){
+  if(!AUDIT.open.length) return 0; let n=0;
+  for(let i=AUDIT.open.length-1;i>=0;i--){ const x=AUDIT.open[i]; if(x.sym!==sym||bar.t<x.t) continue;
+    stepTrade(x.tr,bar);
+    if(x.tr.state==='CLOSED'){ AUDIT.open.splice(i,1); if(x.tr.outcome!=='MISSED'){ AUDIT.done.push(auditCompact(x)); n++; } }
+    else if(bar.t-x.t>2*x.tr.maxBars*60){ AUDIT.open.splice(i,1); AUDIT.dropped++; } }                         /* a market that stopped delivering candles: forgotten, never guessed */
+  if(AUDIT.done.length>AUDIT.doneCap) AUDIT.done.splice(0,AUDIT.done.length-AUDIT.doneCap);
+  return n;
+}
+/* the compact record that perf() can read and localStorage can hold */
+function auditCompact(x){ const t=x.tr; return {state:'CLOSED',outcome:t.outcome,hit:[t.hit[0]?1:0,t.hit[1]?1:0,t.hit[2]?1:0],R:Math.round(t.R*1000)/1000,mfe:Math.round(t.mfe*100)/100,mae:Math.round(t.mae*100)/100,tpR:[0,t.tpR[1]||0,0],
+  dir:x.dir,sym:x.sym,tf:x.tf,grp:x.grp,cls:x.cls,grade:x.grade,uq:x.uq,cat:x.cat,tSig:x.t,tClose:t.tClose||0,code:t.closeCode||null}; }
+/* per gate: closed shadows, share that reached target 1, average R, win rate, and the reading */
+function auditStats(){
+  const by={}; AUDIT.done.forEach(d=>{ (by[d.grp]||(by[d.grp]=[])).push(d); });
+  const rows=Object.keys(by).map(g=>{ const p=perf(by[g]); return Object.assign({grp:g,name:AUDIT_GROUPS[g]||g,open:AUDIT.open.filter(x=>x.grp===g).length},auditRead(p)); }).sort((a,b)=>b.n-a.n);
+  const all=perf(AUDIT.done); return {rows,total:Object.assign({n:0},all.n?auditRead(all):{}),open:AUDIT.open.length,added:AUDIT.added,deduped:AUDIT.deduped};
+}
+function auditRead(p){
+  if(!p||!p.n) return {n:0,read:'none',txt:'no closed shadow yet'};
+  const o={n:p.n,tp1:p.tp1Rate,win:p.winRate,avgR:p.avgR,lo:p.wlo,hi:p.whi};
+  if(p.n<AUDIT.minN){ o.read='few'; o.txt='only '+p.n+' closed so far — too few to judge (needs '+AUDIT.minN+')'; }
+  else if(p.avgR>=AUDIT.edge){ o.read='cost'; o.txt='the setups this gate kept out would have WON on average (+'+p.avgR.toFixed(2)+'R) — it is costing opportunities; a candidate for loosening'; }
+  else if(p.avgR<=-AUDIT.edge){ o.read='saved'; o.txt='the setups this gate kept out would have LOST on average ('+p.avgR.toFixed(2)+'R) — it is earning its place'; }
+  else{ o.read='even'; o.txt='the kept-out setups would have been about break-even ('+(p.avgR>=0?'+':'')+p.avgR.toFixed(2)+'R) — neither clearly right nor wrong'; }
+  return o;
+}
+function auditDump(){ return {v:1,done:AUDIT.done.slice(-AUDIT.doneCap),added:AUDIT.added}; }
+function auditLoad(o){ if(o&&o.v===1&&Array.isArray(o.done)){ AUDIT.done=o.done.filter(d=>d&&d.state==='CLOSED'&&d.grp).slice(-AUDIT.doneCap); AUDIT.added=Math.max(AUDIT.added,o.added|0); } }
+function auditReset(){ AUDIT.open.length=0; AUDIT.done.length=0; AUDIT.added=AUDIT.deduped=AUDIT.dropped=0; }
+if(typeof module!=='undefined') module.exports={AUDIT,AUDIT_GROUPS,auditAdd,auditStep,auditStats,auditRead,auditDump,auditLoad,auditReset};
 
 /* ===== src/backend/lifecycle.js ===== */
 /* Signal lifecycle.
@@ -6479,7 +6724,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -6519,7 +6764,7 @@ function calFor(){
   return CAL;
 }
 /* closed trades drop their long evidence text before they are stored */
-function slimSig(s){ if(s.trade&&s.trade.state==='CLOSED'){ const c=Object.assign({},s); delete c.why; delete c.against; delete c.gates; delete c.facts; delete c.pen; delete c.mind; return c; } return s; }
+function slimSig(s){ if(s.trade&&s.trade.state==='CLOSED'){ const c=Object.assign({},s); delete c.why; delete c.against; delete c.gates; delete c.facts; delete c.pen; delete c.mind; if(c.story&&c.story.links) c.story={score:c.story.score,tier:c.story.tier,n:c.story.n,missing:c.story.missing}; return c; } return s; }
 
 /* ---------------- evaluation pipeline ---------------- */
 function btcRet(n){ const b=MK.syms.get('BTCUSDT'); if(!b||b.bars.length<n+2) return undefined; const A=b.bars; return (A[A.length-1].c/A[A.length-1-n].c-1)*100; }
@@ -6676,30 +6921,32 @@ function tryConfirmTf(rec,dir,id,sc,again){
     if(!again&&(needH||needM)){ if(needH){ rec.htfTry=Date.now(); DIAG.htfDefer++; } if(needM) DIAG.microDefer=(DIAG.microDefer||0)+1;
       const redo=()=>tryConfirmTf(rec,dir,id,sc,true); Promise.allSettled([needH?fetchHtf(rec):null,needM?microGet(rec):null]).then(redo,redo); return; } }
   const hc=htfCheck(rec.htf&&rec.htf.ok?rec.htf:null,dir);
+  /* HELD-BACK AUDIT (mi_audit.js): a setup a gate below keeps out is followed as a shadow trade, so the gate can later be judged by what the kept-out setups would have done.  Observation only — it never changes a decision. */
+  const held=(grp,why,sg)=>{ if(SET.audit===false) return; try{ auditAdd(sg||(()=>makeSignal(rec.sym,Object.assign({},sc.ev,{deep}),dir,g,bars,L,ctx,pk)),rec,dir,id,grp,why); }catch(e){ ERR++; MK.lastErr=e; } };
   /* Signal flow 'all' (the default) turns the three opinion filters below — higher-timeframe structure, a late long on a pumped coin, the market leader moving against the trade — into class-B ("not confirmed") notes on the signal;
      'balanced' and 'strict' keep them as blocks.  Data, risk, liquidity, manipulation, duplicate and cooldown rules are never relaxed. */
   const soft=SET.flow==='all';
-  if(hc.conflict&&SET.htfBlock){ if(soft){ miss.push('higher-timeframe structure opposes the trade — '+hc.txt); DIAG.htfSoft=(DIAG.htfSoft||0)+1; } else{ DIAG.htfBlock++; tfWhy(id,'higher-timeframe structure opposes the trade'); suppress(rec,dir,fake,id+' setup against the higher-timeframe structure — '+hc.txt); return; } }
-  { const ll=SET.gainFirst!==false&&SET.precision!==false?lateLongOk(rec,dir,hc.align):{ok:true}; if(!ll.ok){ if(soft){ miss.push(ll.txt); DIAG.lateSoft=(DIAG.lateSoft||0)+1; } else{ DIAG.lateBlock=(DIAG.lateBlock||0)+1; tfWhy(id,'late long on a pumped coin'); suppress(rec,dir,fake,id+' — '+ll.txt); return; } } }
+  if(hc.conflict&&SET.htfBlock){ if(soft){ miss.push('higher-timeframe structure opposes the trade — '+hc.txt); DIAG.htfSoft=(DIAG.htfSoft||0)+1; } else{ DIAG.htfBlock++; tfWhy(id,'higher-timeframe structure opposes the trade'); held('htf',hc.txt); suppress(rec,dir,fake,id+' setup against the higher-timeframe structure — '+hc.txt); return; } }
+  { const ll=SET.gainFirst!==false&&SET.precision!==false?lateLongOk(rec,dir,hc.align):{ok:true}; if(!ll.ok){ if(soft){ miss.push(ll.txt); DIAG.lateSoft=(DIAG.lateSoft||0)+1; } else{ DIAG.lateBlock=(DIAG.lateBlock||0)+1; tfWhy(id,'late long on a pumped coin'); held('late',ll.txt); suppress(rec,dir,fake,id+' — '+ll.txt); return; } } }
   const fa=advFor(sc.ev,dir,ctx,hc,px);
   if(P.advTier&&fa&&TIER_RANK[fa.tier]<TIER_RANK[P.advTier]){
     if(open&&fa.tier==='WEAK'){ if(!miss.length) miss.push('institutional conviction is weak once the higher timeframes are included'); }
-    else{ DIAG.tierBlock=(DIAG.tierBlock||0)+1; tfWhy(id,'conviction below the preset once higher timeframes are included'); suppress(rec,dir,fake,id+' conviction is '+tierName(fa.tier)+' once the higher timeframes are included (needs '+tierName(P.advTier)+')'); return; }
+    else{ DIAG.tierBlock=(DIAG.tierBlock||0)+1; tfWhy(id,'conviction below the preset once higher timeframes are included'); held('tier','conviction '+fa.tier); suppress(rec,dir,fake,id+' conviction is '+tierName(fa.tier)+' once the higher timeframes are included (needs '+tierName(P.advTier)+')'); return; }
   }
   const sig=makeSignal(rec.sym,Object.assign({},sc.ev,{deep}),dir,g,bars,L,ctx,pk); sig.src='live'; sig.venue=rec.venue; sig.exch=rec.venue==='B'?'BYBIT':'BINANCE'; if(rec.noFlow) sig.noFlow=true; sig.htfTag=hc.align; sig.htf=hc; sig.tfT=sc.t; sig.prio=prioTag(rec,dir);
   if(fa){ sig.adv=advSummary(fa); sig.conv=fa.tier; }
   if(hc.align==='MIXED'||hc.align==='UNKNOWN') sig.gates.push({ok:hc.align==='MIXED',txt:hc.align==='UNKNOWN'?'Higher-timeframe data was not available — the signal is based on the '+id+' engines only':'Higher timeframes: '+hc.txt});
   /* Precision mode: one engine cluster alone is not enough — a second independent confirmation, or a confirmed ICT-family model with the higher timeframes aligned.
      Signal flow 'all' turns that miss into a class-B signal; 'balanced' keeps it as a block (class B then only means a weak institutional read); 'strict' is class A only */
-  if(SET.precision!==false){ const pc=precisionOk(sc.deep&&sc.deep.eng?(dir>0?sc.deep.eng.up:sc.deep.eng.dn):null,hc.align); if(!pc.ok){ if(SET.flow==='all') miss.push(pc.txt.replace(/ — Precision mode wants a second independent confirmation$/,'')); else{ DIAG.precBlock=(DIAG.precBlock||0)+1; tfWhy(id,'precision mode: needs a second confirmation'); suppress(rec,dir,fake,id+' — '+pc.txt); return; } } else sig.precision=pc.txt; }
+  if(SET.precision!==false){ const pc=precisionOk(sc.deep&&sc.deep.eng?(dir>0?sc.deep.eng.up:sc.deep.eng.dn):null,hc.align); if(!pc.ok){ if(SET.flow==='all') miss.push(pc.txt.replace(/ — Precision mode wants a second independent confirmation$/,'')); else{ DIAG.precBlock=(DIAG.precBlock||0)+1; tfWhy(id,'precision mode: needs a second confirmation'); held('prec',pc.txt,sig); suppress(rec,dir,fake,id+' — '+pc.txt); return; } } else sig.precision=pc.txt; }
   sig.mind=buildMind(rec,dir,id,deep,d.top,sig,hc);
   /* the market leader (BTC) moving hard against the trade is a reason to wait, whatever the setup says */
-  if(SET.precision!==false&&sig.mind&&sig.mind.peer&&sig.mind.peer.state==='AGAINST'&&rec.sym!=='BTCUSDT'){ if(soft){ miss.push('BTC is moving against this '+(dir>0?'long':'short')+' right now'); DIAG.leadSoft=(DIAG.leadSoft||0)+1; } else{ DIAG.leadBlock=(DIAG.leadBlock||0)+1; tfWhy(id,'the market leader moves against the trade'); suppress(rec,dir,fake,id+' — BTC is moving against this '+(dir>0?'long':'short')+' right now'); return; } }
+  if(SET.precision!==false&&sig.mind&&sig.mind.peer&&sig.mind.peer.state==='AGAINST'&&rec.sym!=='BTCUSDT'){ if(soft){ miss.push('BTC is moving against this '+(dir>0?'long':'short')+' right now'); DIAG.leadSoft=(DIAG.leadSoft||0)+1; } else{ DIAG.leadBlock=(DIAG.leadBlock||0)+1; tfWhy(id,'the market leader moves against the trade'); held('lead','BTC against',sig); suppress(rec,dir,fake,id+' — BTC is moving against this '+(dir>0?'long':'short')+' right now'); return; } }
   /* order book · trade tape · positioning against the trade: a clear conflict keeps the signal out ("not issued" list); a mild one is a class-B note */
   { const mx=rec.venue==='F'?buildExtra(rec,rec.ev):null, pl=sig.plan||{}, tp1=pl.tps&&pl.tps[0]&&isFinite(pl.tps[0].p)?Math.abs(pl.tps[0].p-px):0, mi=microStance(mx,dir,px,{risk:pl.risk,tp1});
     sig.micro={checked:mi.checked,unchecked:mi.unchecked,soft:mi.soft,parts:mi.parts,pts:mi.pts,hard:mi.hard}; DIAG.microSeen=(DIAG.microSeen||0)+1; if(mi.checked.length) DIAG.microChecked=(DIAG.microChecked||0)+1;
-    if(mi.hard){ DIAG.microBlock=(DIAG.microBlock||0)+1; tfWhy(id,'order book / trade tape against the trade'); suppress(rec,dir,fake,id+' setup: '+mi.hard); return; }
-    if(mi.soft.length){ if(soft){ mi.soft.slice(0,2).forEach(x=>miss.push(x)); DIAG.microSoft=(DIAG.microSoft||0)+1; } else{ DIAG.microBlock=(DIAG.microBlock||0)+1; tfWhy(id,'order book / trade tape lean against the trade'); suppress(rec,dir,fake,id+' setup: '+mi.soft[0]); return; } } }
+    if(mi.hard){ DIAG.microBlock=(DIAG.microBlock||0)+1; tfWhy(id,'order book / trade tape against the trade'); held('micro',mi.hard,sig); suppress(rec,dir,fake,id+' setup: '+mi.hard); return; }
+    if(mi.soft.length){ if(soft){ mi.soft.slice(0,2).forEach(x=>miss.push(x)); DIAG.microSoft=(DIAG.microSoft||0)+1; } else{ DIAG.microBlock=(DIAG.microBlock||0)+1; tfWhy(id,'order book / trade tape lean against the trade'); held('micro',mi.soft[0],sig); suppress(rec,dir,fake,id+' setup: '+mi.soft[0]); return; } } }
   { const gg=engGradeFull(sig); sig.grade=gg.grade; sig.gradeWhy=gg.parts; }
   sig.cls=miss.length?'B':'A'; sig.missing=miss;
   if(sig.cls==='B'){                                                     /* class B: said out loud on the card, capped at grade B, tracked in its own statistics row */
@@ -6715,8 +6962,11 @@ function tryConfirmTf(rec,dir,id,sc,again){
       sig.liq={pts:liq.pts,txt:liq.txt,flags:liq.flags,parts:liq.parts,target:liq.target,exposure:liq.exposure,behind:liq.behind,raid:liq.sweep?{txt:liq.sweep.txt,age:liq.sweep.age,again:liq.sweep.again,disp:liq.sweep.disp,dir:liq.sweep.dir}:null}; DIAG.liqSeen=(DIAG.liqSeen||0)+1; if(liq.flags.length) DIAG.liqFlag=(DIAG.liqFlag||0)+1; } }catch(e){ ERR++; MK.lastErr=e; liq=null; }
     sig.uq=unifiedQuality(sig,{micro:sig.micro,liq,against:eg?eg.against.map(h=>({id:h.id,strength:h.strength})):[],lone,cross:{with:act.filter(s=>s.dir===dir).length,against:act.filter(s=>s.dir===-dir).length}}); sig.sizeMul=uqSizeMul(sig.uq,sig.cls);
   }catch(e){ ERR++; MK.lastErr=e; }
-  if(id==='1m'){ const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; tfWhy(id,'1-minute setup is not SS-grade: '+x.miss[0]); return; } m1Note(sig); }
-  if(sig.uq&&SET.minQ>0&&sig.uq.score<SET.minQ){ DIAG.uqLow=(DIAG.uqLow||0)+1; tfWhy(id,'unified quality below the minimum'); suppress(rec,dir,fake,id+' setup: quality '+sig.uq.score+' ('+sig.uq.tier+') is below your minimum of '+SET.minQ); return; }
+  /* the setup story (mi_story.js): is the case complete — raid, shift, array, higher timeframes, flow, targets, timing?  A ranking; with SET.storyMin > 0 an incomplete story is kept out (and followed as a shadow in the audit) */
+  { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
+    if(SET.storyMin>0&&sig.story&&sig.story.score!=null&&sig.story.score<SET.storyMin){ DIAG.storyLow=(DIAG.storyLow||0)+1; tfWhy(id,'the setup story is incomplete'); held('story','story '+sig.story.score+' ('+sig.story.tier+')',sig); suppress(rec,dir,fake,id+' setup: '+sig.story.tier.toLowerCase()+' ('+sig.story.score+'/100)'+(sig.story.missing.length?' — missing: '+sig.story.missing.join(', '):'')+' — below your minimum of '+SET.storyMin); return; } }
+  if(id==='1m'){ const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; tfWhy(id,'1-minute setup is not SS-grade: '+x.miss[0]); held('m1',x.miss[0],sig); return; } m1Note(sig); }
+  if(sig.uq&&SET.minQ>0&&sig.uq.score<SET.minQ){ DIAG.uqLow=(DIAG.uqLow||0)+1; tfWhy(id,'unified quality below the minimum'); held('floor','quality '+sig.uq.score,sig); suppress(rec,dir,fake,id+' setup: quality '+sig.uq.score+' ('+sig.uq.tier+') is below your minimum of '+SET.minQ); return; }
   DIAG.tfIssued++; tfWhyBox(id).issued++; emitSignal(sig,rec);
 }
 /* SCAN PRIORITY (mi_prio.js): every few seconds each market gets a tier — 1 = Binance top-30 gainer of the last 24 h, 2 = top-10 by 24 h volume, 3 = the rest, of which the MOVERS
@@ -6807,7 +7057,9 @@ function tryConfirm(rec,dir,again){
   if(fa){ sig.adv=advSummary(fa); sig.conv=fa.tier; }
   if(hc.align==='MIXED'||hc.align==='UNKNOWN') sig.gates.push({ok:hc.align==='MIXED',txt:hc.align==='UNKNOWN'?'Higher-timeframe data was not available — the signal is based on the 1m/5m engine only':'Higher timeframes: '+hc.txt});
   try{ sig.mind=buildMind(rec,dir,'1m',deep,null,sig,hc); }catch(e){ ERR++; MK.lastErr=e; }
-  { const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; return; } m1Note(sig); }
+  { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
+    if(SET.storyMin>0&&sig.story&&sig.story.score!=null&&sig.story.score<SET.storyMin){ DIAG.storyLow=(DIAG.storyLow||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','story','story '+sig.story.score); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,'the setup story is '+sig.story.tier.toLowerCase()+' ('+sig.story.score+'/100), below your minimum of '+SET.storyMin); return; } }
+  { const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,'1m','m1',x.miss[0]); }catch(e){ ERR++; MK.lastErr=e; } } return; } m1Note(sig); }
   emitSignal(sig,rec);
 }
 /* single entry point: registry (idempotent by id) → host hook → persistence. Dashboard cards, the feed and the API are all derived from REG.sigs, so they cannot disagree. */
@@ -6860,7 +7112,7 @@ function feedAudit(){
 }
 
 MK.onBar=(rec,hy)=>{
-  if(!hy&&rec.bars.length){ const b=rec.bars[rec.bars.length-1]; const closed=REG.onBar(rec.sym,b); closed.forEach(s=>hook('closed',s)); hook('bar',rec,b,closed); if(rec.tfIn){ enqTf(rec,'1m'); if(tfClosesAt(b,'3m')) enqTf(rec,'3m'); if(tfClosesAt(b,'5m')) enqTf(rec,'5m'); } }
+  if(!hy&&rec.bars.length){ const b=rec.bars[rec.bars.length-1]; const closed=REG.onBar(rec.sym,b); closed.forEach(s=>hook('closed',s)); if(AUDIT.open.length) try{ auditStep(rec.sym,b); }catch(e){ ERR++; MK.lastErr=e; } hook('bar',rec,b,closed); if(rec.tfIn){ enqTf(rec,'1m'); if(tfClosesAt(b,'3m')) enqTf(rec,'3m'); if(tfClosesAt(b,'5m')) enqTf(rec,'5m'); } }
   if(!Q.has(rec)){ Q.add(rec); kick(); }
 };
 const Q=new Set(); let kicking=false;
@@ -7126,13 +7378,13 @@ const ago=sec=>{ sec=Math.max(0,sec|0); return sec<90?sec+'s':sec<5400?Math.roun
 /* ---------------- persistence ---------------- */
 function save(){
   try{ const sigs=REG.sigs; const keep=REG.sigs; REG.sigs=keep.map(slimSig); const txt=REG.dump(); REG.sigs=keep;
-    localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:SUPP.slice(0,100),ui:{dir:UI.dir,sens:SET.sens}}));
+    localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:SUPP.slice(0,100),audit:auditDump(),ui:{dir:UI.dir,sens:SET.sens}}));
   }catch(e){ /* storage full or blocked: the signals stay in memory; try again with a smaller history */
     try{ const keep=REG.sigs; REG.sigs=keep.slice(-150).map(slimSig); const txt=REG.dump(); REG.sigs=keep; localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:[],ui:{}})); }catch(e2){} }
 }
 function saveBT(){ try{ localStorage.setItem(LS_BT,JSON.stringify(BT)); }catch(e){} }
 function loadAll(){
-  try{ const o=JSON.parse(localStorage.getItem(LS_KEY)||'null'); if(o){ Object.assign(SET,o.set||{}); applyScalp(SET.scalp); if(SET.tfsV!==5){ SET.tfs=['1m','3m','5m','15m','30m','1h','4h']; if(SET.tfsV==null||SET.tfsV<4){ if(SET.tf1Top===60||SET.tf1Top==null) SET.tf1Top=30; } SET.tfsV=5; } SET.tfs=Array.isArray(SET.tfs)?TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0):TFSIG.ids.slice(); if(!(SET.tfTop>=20)) SET.tfTop=150; if(o.reg) REG.load(o.reg); (o.supp||[]).forEach(x=>SUPP.push(x)); } }catch(e){}
+  try{ const o=JSON.parse(localStorage.getItem(LS_KEY)||'null'); if(o){ Object.assign(SET,o.set||{}); applyScalp(SET.scalp); if(SET.tfsV!==5){ SET.tfs=['1m','3m','5m','15m','30m','1h','4h']; if(SET.tfsV==null||SET.tfsV<4){ if(SET.tf1Top===60||SET.tf1Top==null) SET.tf1Top=30; } SET.tfsV=5; } SET.tfs=Array.isArray(SET.tfs)?TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0):TFSIG.ids.slice(); if(!(SET.tfTop>=20)) SET.tfTop=150; if(o.reg) REG.load(o.reg); (o.supp||[]).forEach(x=>SUPP.push(x)); auditLoad(o.audit); } }catch(e){}
   try{ const b=JSON.parse(localStorage.getItem(LS_BT)||'null'); if(b&&b.trades){ BT.trades=b.trades; BT.alerts=b.alerts||[]; BT.at=b.at||0; BT.info=b.info||null; } }catch(e){}
   /* signals that were still open when the page was closed: the missed minutes are replayed from exchange history once data is loaded (see resumeOpen) */
 }
@@ -7329,8 +7581,8 @@ function sigList(){
   let a=REG.sigs.filter(s=>s.trade.state!=='CLOSED'); const q=UI.fq.trim().toUpperCase();
   if(q) a=a.filter(s=>s.sym.indexOf(q)>=0); if(UI.fdir) a=a.filter(s=>String(s.dir)===UI.fdir);
   if(UI.fcls) a=a.filter(s=>s.src==='test'||(s.cls||'A')===UI.fcls);
-  if(UI.fgrade) a=a.filter(s=>s.src==='test'||GRADE_RANK[s.grade]>=GRADE_RANK[UI.fgrade]); if(UI.fhtf) a=a.filter(s=>(s.htfTag||'UNKNOWN')===UI.fhtf); if(UI.fconv) a=a.filter(s=>s.src==='test'||(s.conv&&TIER_RANK[s.conv]>=TIER_RANK[UI.fconv])); if(UI.ftf) a=a.filter(s=>s.src==='test'||(s.tf||'1m')===UI.ftf); if(UI.fvenue) a=a.filter(s=>s.src==='test'||s.venue===UI.fvenue); if(UI.fcat) a=a.filter(s=>s.src==='test'||sigCat(s)===UI.fcat); if(UI.feng) a=a.filter(s=>s.src==='test'||(s.eng&&s.eng.id===UI.feng)||(s.engines||[]).some(e=>e.id===UI.feng));
-  return a.sort(UI.fsort==='score'?(x,y)=>y.score-x.score:UI.fsort==='rr'?(x,y)=>y.plan.tps[1].r-x.plan.tps[1].r:(x,y)=>y.t-x.t);
+  if(UI.fgrade) a=a.filter(s=>s.src==='test'||GRADE_RANK[s.grade]>=GRADE_RANK[UI.fgrade]); if(UI.fhtf) a=a.filter(s=>(s.htfTag||'UNKNOWN')===UI.fhtf); if(UI.fstory) a=a.filter(s=>s.src==='test'||(s.story&&s.story.score!=null&&s.story.score>=+UI.fstory)); if(UI.fconv) a=a.filter(s=>s.src==='test'||(s.conv&&TIER_RANK[s.conv]>=TIER_RANK[UI.fconv])); if(UI.ftf) a=a.filter(s=>s.src==='test'||(s.tf||'1m')===UI.ftf); if(UI.fvenue) a=a.filter(s=>s.src==='test'||s.venue===UI.fvenue); if(UI.fcat) a=a.filter(s=>s.src==='test'||sigCat(s)===UI.fcat); if(UI.feng) a=a.filter(s=>s.src==='test'||(s.eng&&s.eng.id===UI.feng)||(s.engines||[]).some(e=>e.id===UI.feng));
+  return a.sort(UI.fsort==='prec'?(x,y)=>precRank(y)-precRank(x)||y.t-x.t:UI.fsort==='score'?(x,y)=>y.score-x.score:UI.fsort==='rr'?(x,y)=>y.plan.tps[1].r-x.plan.tps[1].r:(x,y)=>y.t-x.t);
 }
 const EV_CLS={signal:'entry',entry:'entry',tp1:'tp1',tp2:'tp2',tp3:'tp3',stop:'stop',closed:'closed',reassess:'reassess',suppressed:'suppressed'};
 /* one chip per timeframe with the number of open signals on it; tapping a chip filters the cards (same as the timeframe filter) */
@@ -7352,11 +7604,12 @@ function renderSignals(){
   const all=REG.sigs.filter(s=>s.trade.state!=='CLOSED'), act=sigList(), P=PRESETS[SET.preset], pfo=portfolio(), fa=feedAudit();
   const w=recs().filter(r=>r.ev&&(r.ev.up.stage===2||r.ev.dn.stage===2)).length;
   $('sigSub').textContent=act.length+' shown · '+all.length+' open · preset '+P.name;
+  { const nf=['fdir','fcls','fgrade','fhtf','fstory','fconv','feng','ftf','fvenue'].filter(k=>UI[k]).length, fe=$('fMoreN'); if(fe) fe.textContent=nf?' · '+nf+' active':''; const fb=$('fMore'); if(fb) fb.classList.toggle('on',nf>0); }
   const bd=$('bdSigs'); bd.hidden=!all.length; bd.textContent=all.length;
   let top='';
   if(!RUN.on) top+='<div class="warn bad"><b>Scanner is switched off.</b> Markets are still measured and open signals are still tracked, but no new signals or early alerts are issued until you press the scanner button.</div>';
   if(pfo.breaker) top+='<div class="warn bad"><b>Drawdown breaker (advisory).</b> The live paper account is '+pfo.dd.toFixed(1)+'% below its peak (limit '+SET.ddBreaker+'%). Nothing is blocked automatically — consider pausing and reviewing the Performance tab.</div>';
-  if(pfo.n) top+='<div class="warn info"><b>Portfolio (advisory).</b> '+pfo.n+' open live signal'+(pfo.n>1?'s':'')+' · '+pfo.longs+' long / '+pfo.shorts+' short · '+pfo.heat.toFixed(1)+'% of equity at risk if every stop is hit'+(pfo.heatHigh?' — <b class="amb">above your '+SET.maxHeat+'% limit</b>':'')+'.'+(pfo.same>=3?' <b class="amb">'+pfo.same+' positions lean the same way; crypto coins are strongly correlated, so they behave like one larger position.</b>':'')+'</div>';
+  if(pfo.n) top+='<div class="warn info pf-line" title="Advisory only — nothing is blocked. Crypto coins are strongly correlated, so positions that lean the same way behave like one larger position. Details: Performance tab."><b>Portfolio</b> · '+pfo.n+' open · '+pfo.longs+' long / '+pfo.shorts+' short · '+pfo.heat.toFixed(1)+'% at risk'+(pfo.heatHigh?' <b class="amb">(above your '+SET.maxHeat+'% limit)</b>':'')+(pfo.same>=3?' · <b class="amb">'+pfo.same+' lean the same way</b>':'')+'</div>';
   if(!all.length) top+='<div class="warn info"><b>No confirmed setup right now.</b> The engine is watching '+MKT.n+' markets; '+w+' are in an early/pre-move stage but none has passed every confirmation gate ('+P.name+' preset: evidence ≥ '+P.minScore+', ≥ '+P.minFams+' independent families, no manipulation flags, logical stop, R:R ≥ '+P.minRR+', higher timeframes not in conflict). Waiting is a valid position.</div>';
   top+=funnelStrip();
   setHTML('sigTop',top);
@@ -7452,7 +7705,31 @@ function prioLabel(t,short){ if(t.tier===1) return short?'GAINER #'+t.gainRank+'
   const k=t.kind||''; return /^POST_PUMP/.test(k)?'PUMPED · GIVING BACK':/^HOT_/.test(k)?'HOT MOVER':/^LOSER_/.test(k)?'FALLING':'MOVER'; }
 function prioBanner(t){ return t?'<div class="prio-tag '+prioClass(t)+'"><b>'+prioLabel(t)+'</b><span>'+esc(t.txt)+'</span></div>':''; }
 function prioChip(x){ const t=x&&x.prio; return t?'<span class="gtag '+prioClass(t)+'" title="'+esc(t.txt)+'">'+prioLabel(t,true)+'</span>':''; }
+/* THE SETUP STORY on the full card: the verdict line and the seven links, each with what was found (✔ present · ½ partly · ✗ missing · – not applicable) */
+function storyRow(s){
+  const st=s.story; if(!st||!st.links||!st.links.length) return '';
+  const ic=v=>v==null?'<i class="na">–</i>':v>=.99?'<i class="ok">✔</i>':v>=.5?'<i class="half">½</i>':v>0?'<i class="half">¼</i>':'<i class="no">✗</i>';
+  const head=st.score!=null?'<b>'+esc(st.tier)+' · '+st.score+'/100</b>'+(st.missing&&st.missing.length?' <em>missing: '+st.missing.map(esc).join(', ')+'</em>':' <em>every applicable link is present</em>'):'<b>Too little to judge</b> <em>only '+st.n+' link'+(st.n===1?'':'s')+' could be checked</em>';
+  return '<details class="basis story" '+openAttr(s,'story')+'><summary><span>STORY</span> '+head+'</summary><ul class="slinks">'+st.links.map(l=>'<li>'+ic(l.v)+'<b>'+esc(STORY_NAME[l.k]||l.k)+'</b> <span>'+esc(l.txt)+'</span></li>').join('')+'</ul><div class="note">A ranking of how complete the institutional case is (weights: raid 20 · shift 20 · array 15 · higher timeframes 15 · flow 10 · targets 10 · timing 10, of the links that apply) — not a probability. Performance shows whether it has predicted anything here.</div></details>';
+}
+/* THE COMPACT CARD of the live feed: identity line + three short lines (model · evidence · the engine's take).  Everything else is on the full card (sigFull), opened by clicking the card. */
 function sigCard(s){
+  const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, t=s.trade, test=s.src==='test', px=r.last||s.px, lr=liveR(s,r), b=cardBrief(s);
+  const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'');
+  const Rv=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null;
+  const st=t.state==='PENDING'?'waiting for the next candle open':t.state==='OPEN'?'open'+(t.hit[0]?' · TP1 reached':'')+(t.hit[1]?' · TP2 reached':''):String(t.outcome||'closed').toLowerCase();
+  const badges=test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
+    (sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+
+    (s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+
+    (s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — open the signal for the details">CLASS B</span>':'')+
+    (isTopSetup(s)?'<span class="badge top" title="Top setup: a complete setup story (80+), every confirmation present (class A) and a unified quality of at least 55. A pointer to where to look first — not a promise.">★ TOP</span>':'')+
+    '<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">'+esc(s.grade||'C')+'</span>';
+  return '<div class="signal-card compact '+cls+'" data-id="'+esc(s.id)+'" role="button" tabindex="0" aria-label="Open the full signal"><div class="cc-top"><span class="nm" data-sym="'+esc(s.sym)+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+badges+
+    '<span class="cc-px" title="'+esc(st)+'">'+(Rv!=null?'<b class="'+(Rv>=0?'up':'dn')+'">'+(Rv>=0?'+':'')+Rv.toFixed(2)+'R</b> · ':'')+pf(px)+' · '+ago(nowSec()-s.t)+'</span></div>'+
+    '<div class="cc-model">'+esc(b.model)+'</div>'+(b.ev.length?'<div class="cc-ev">'+b.ev.map(esc).join(' · ')+'</div>':'')+(b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+'</div>';
+}
+/* THE FULL CARD: every number, level, evidence line, gate and lifecycle event of a signal — shown in the detail view */
+function sigFull(s){
   const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, p=s.plan, t=s.trade, lr=liveR(s,r), test=s.src==='test', f=s.facts||{}, sz=sizeOf(s);
   const ex=r.ev&&!test?(L?r.ev.up.stage===5:r.ev.dn.stage===5):false, fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, px=r.last||s.px;
   const state=t.state==='PENDING'?'WAITING FOR NEXT CANDLE OPEN':t.state==='OPEN'?'OPEN'+(t.hit[0]?' · TP1 ✔':'')+(t.hit[1]?' TP2 ✔':'')+(t.hit[0]&&!t.hit[1]?' · stop at break-even':''):t.outcome;
@@ -7463,7 +7740,7 @@ function sigCard(s){
   const ev=s.events||[];
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(s.regime&&s.regime!=='UNKNOWN'?'<span class="badge regime">'+esc(s.regime.replace('_',' '))+'</span>':'')+(s.sess?'<span class="badge regime">'+esc(s.sess)+'</span>':'')+'<span class="badge htf-'+esc(s.htfTag||'UNKNOWN')+'">HTF '+esc(s.htfTag||'UNKNOWN')+'</span>'+(s.tier?'<span class="badge tier-C">'+esc(tierTxt(s.tier))+' liquidity</span>':'')+'</div>'+
-    (test?'':basisRow(s)+qualityRow(s)+liqRow(s)+microRow(s))+
+    (test?'':basisRow(s)+storyRow(s)+qualityRow(s)+liqRow(s)+microRow(s))+
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
@@ -7546,8 +7823,10 @@ function renderSettings(){
     '<label class="note">Risk per trade</label>'+o('riskPct',[[.25,'0.25% of account'],[.5,'0.5% of account'],[1,'1% of account'],[2,'2% of account']])+
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
     '<label class="note">Minimum quality score — every setup gets a 0–100 rank from agreement of independent schools, conflicts, higher timeframes, unabsorbed zones, risk and timing (a rank, not a probability). Setups below it are not issued and are listed under “not issued”</label>'+o('minQ',[[0,'Off — every setup that passes the gates (default)'],[40,'40 — drop only the weakest'],[55,'55 — Strong and Prime only'],[70,'70 — Prime only, very few signals']])+
+    '<label class="note">Minimum setup story — every signal is checked for the seven links of an institutional setup (liquidity raid, structure shift, entry array, higher timeframes, order flow, targets, timing). Below the minimum a setup is not issued (it is listed under “not issued” and followed as a shadow trade in the Performance audit). A ranking, not a probability: leave it Off until the audit shows the gate pays</label>'+o('storyMin',[[0,'Off — every setup that passes the gates (default)'],[45,'45 — drop only the thin stories'],[62,'62 — Solid story or better (fewer, cleaner signals)'],[80,'80 — Complete story only (very few)']])+
     '<label class="note">Patrol of the other markets — markets below the scanned set are read on the 3m and 5m candles in a rotating window (no extra downloads; the full round takes a few minutes)</label>'+o('tfRot',[[25,'On — 25 markets every 30 seconds (default)'],[50,'On — 50 markets every 30 seconds (faster round, more CPU)'],[0,'Off — only the scanned set']])+
     '<label class="note">1-minute signals — a 1-minute signal is issued only when the engine is very sure</label>'+o('m1Mode',[['elite','SS-grade only — grade S, fully confirmed, every higher timeframe aligned, quality ≥ 60, no order-book or liquidity warning (default)'],['all','Every 1-minute setup that passes the gates']])+
+    '<label class="note">Held-back audit — setups that a gate keeps out are followed as hypothetical (shadow) trades, so Performance can show whether each gate is right. It only observes: it never changes which signals are issued</label>'+o('audit',[['true','On — follow the kept-out setups (default)'],['false','Off']])+
     '<label class="note">Sound / popup for class B</label>'+o('alertB',[['false','Off — class B goes quietly to the feed'],['true','On — same alerts as class A']])+
     '<label class="note">Scan order</label>'+o('gainFirst',[['true','Top-30 gainers first → top-10 by volume → pumped / hot / falling movers → the rest (a long on a coin already +25% needs the higher timeframes aligned; at +50% near its high it waits for a pullback)'],['false','Most liquid first (no gainer priority)']])+
     '<label class="note">Signal strictness</label>'+o('precision',[['true','Precision — a second independent confirmation, BTC not against it (fewer, stricter signals)'],['false','Standard — one confirmed method is enough']])+
@@ -7686,15 +7965,15 @@ function chartOverlays(rec,sig){
 }
 
 /* ---------------- coin detail sheet ---------------- */
-function openDetail(sym){
-  const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; MK.sel=sym; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
+function openDetail(sym,sigId){
+  const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
   $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button></div></div><canvas id="dtCv"></canvas><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
   $('dtLayers').innerHTML=CHART_LAYERS.map(([k,n])=>'<button class="chip'+(UI.layers[k]?' on':'')+'" data-l="'+k+'">'+n+'</button>').join('');
   $('dtLayers').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.l; UI.layers[k]=UI.layers[k]?0:1; b.classList.toggle('on',!!UI.layers[k]); renderDetail(); };
   $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ UI.selTf=+b.dataset.v; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
   r.deepWanted=true; renderDetail(); deepTick();
 }
-function closeDetail(){ UI.sel=null; MK.sel=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
+function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
 function famBlock(sc,L){
   const keys=Object.keys(sc.fam); return '<div class="fam">'+keys.map(k=>{ const f=sc.fam[k]; return '<span class="n">'+esc(FAM_NAME[k])+(f.known?'':' <span class="mut">(not measured)</span>')+'</span><div class="bar '+(L?'':'dnb')+'" style="margin:0;opacity:'+(f.known?1:.35)+'"><i style="width:'+Math.round(f.s*100)+'%"></i></div><small>'+esc(sc.ev[k])+'</small>'; }).join('')+'</div>';
 }
@@ -7725,10 +8004,10 @@ function renderDetail(){
   const r=MK.syms.get(UI.sel); if(!r||!UI.sel) return; const e=r.ev, px=r.last||r.bars[r.bars.length-1].c;
   $('dtName').textContent=symName(r)+'/USDT'; $('dtPx').innerHTML=pf(px)+' <span class="'+(r.chg24>=0?'up':'dn')+'" style="font-size:13px">'+pc(r.chg24,1)+'</span>';
   $('dtSub').textContent=venueName(r.venue)+' · 24h volume '+money(r.q24)+(r.ageDays!=null&&r.ageDays<90?' · listed '+Math.floor(r.ageDays)+' days ago':'')+(r.stale?' · STALE DATA':'');
-  const sig=REG.sigs.filter(s=>s.sym===r.sym&&s.trade.state!=='CLOSED').sort((a,b)=>b.t-a.t)[0];
+  const pick=UI.selSig&&REG.sigs.find(s=>s.id===UI.selSig&&s.sym===r.sym), sig=pick||REG.sigs.filter(s=>s.sym===r.sym&&s.trade.state!=='CLOSED').sort((a,b)=>b.t-a.t)[0];
   drawChart($('dtCv'),r,UI.selTf,chartOverlays(r,sig));
   if(!e){ setHTML('dtBody','<div class="empty">'+(r.hist?'Analysing…':'Loading history for this coin…')+'</div>'); return; }
-  let h=''; if(sig) h+=sigCard(sig);
+  let h=''; if(sig) h+=sigFull(sig);
   const L=e.up.score>=e.dn.score;
   if(r.noFlow) h+='<div class="panel"><div class="ph"><h2>BYBIT MARKET — ENGINES ONLY</h2></div><div class="pb"><div class="note">Bybit candles carry no taker-buy volume or trade count, so <b>order-flow evidence is not available</b> for this coin. The momentum pump/dump stage model is switched off here, and signals can only come from the candle engines (see the Engines tab and the engine badge on the signal). Order book, open interest and trade tape are not fetched for this venue. Nothing is estimated or filled in.</div></div></div>'+deepBlock(r);
   else h+='<div class="grid g2">'+sideBlock(r,L)+sideBlock(r,!L)+'</div>'+deepBlock(r);
@@ -7783,10 +8062,23 @@ function classPerfBlock(live){
   if(B.n>=20&&B.avgR<0) note='<div class="warn bad" style="margin-top:8px"><b>Class B is losing so far:</b> average '+sg(B.avgR,2)+'R over '+B.n+' closed signals'+(A.n>=20?' (class A: '+sg(A.avgR,2)+'R over '+A.n+')':'')+'. Switch <b>Signal flow</b> to Strict in Settings to receive class A only.</div>';
   else if(B.n>=20&&A.n>=20&&B.avgR>=0) note='<div class="note" style="margin-top:8px">Class B: '+sg(B.avgR,2)+'R average over '+B.n+' closed signals (class A: '+sg(A.avgR,2)+'R over '+A.n+'). A small sample is not proof — keep watching.</div>';
   else note='<div class="note" style="margin-top:8px">Not enough closed signals yet to compare the classes (needs about 20 in each). Until then neither is known to be better.</div>';
+  const stT=live.filter(t=>t.story!=null), stH=stT.length?'<h4 class="mut" style="margin:16px 0 6px">By setup story <span class="mut" style="font-weight:400">(how complete the institutional case was when the signal was issued — if complete stories do not win more, the check is not adding value)</span></h4>'+perfTable(groupPerf(stT,t=>storyBucket(t.story)),k=>k)+'<div class="note" style="margin-top:6px">Read this only with about 20 closed signals per bucket. Until then the story is a ranking idea, not a measured edge.</div>':'';
   const uqT=live.filter(t=>t.uq!=null), uqH=uqT.length?'<h4 class="mut" style="margin:16px 0 6px">By unified quality <span class="mut" style="font-weight:400">(the 0–100 rank at the time of the signal — if higher buckets do not win more, the score is not adding value)</span></h4>'+perfTable(groupPerf(uqT,t=>uqBucket(t.uq)),k=>k)+'<div class="note" style="margin-top:6px">Read this only with about 20 closed signals per bucket. Until then the quality score is a ranking idea, not a measured edge.</div>':'';
-  return '<h4 class="mut" style="margin:16px 0 6px">By signal class <span class="mut" style="font-weight:400">(A = every gate passed · B = engine setup confirmed, a confirmation short)</span></h4>'+perfTable(groupPerf(live,t=>t.cls||'A'),k=>k==='B'?'Class B — a confirmation short':'Class A — every gate passed')+note+uqH;
+  return '<h4 class="mut" style="margin:16px 0 6px">By signal class <span class="mut" style="font-weight:400">(A = every gate passed · B = engine setup confirmed, a confirmation short)</span></h4>'+perfTable(groupPerf(live,t=>t.cls||'A'),k=>k==='B'?'Class B — a confirmation short':'Class A — every gate passed')+note+stH+uqH;
 }
 const SCAN_LABEL={GAINER_LONG:'Top-30 gainer · long',GAINER_SHORT:'Top-30 gainer · short',PUMP_SHORT:'Pumped coin (+25% or more) · short',LATE_LONG:'Pumped coin (+25% or more) · long',POST_PUMP_SHORT:'Pumped, giving it back · short',POST_PUMP_LONG:'Pumped, giving it back · long',HOT_SHORT:'Hot mover · short',HOT_LONG:'Hot mover · long',LOSER_SHORT:'Falling coin · short',LOSER_LONG:'Falling coin · long',VOLUME:'Top-10 by volume',REST:'Rest of the market'};
+/* HELD-BACK AUDIT: what the setups a gate kept out would have done (hypothetical — nobody traded them) */
+function auditBlock(){
+  if(SET.audit===false) return '<div class="note">The held-back audit is switched off in Settings.</div>';
+  const A=auditStats(); if(!A.rows.length) return '<div class="empty"><b>Nothing closed yet.</b><br>A setup that a gate keeps out is followed on the following candles as if it had been taken ('+A.open+' being followed now, '+A.added+' started since this page opened). Leave the app running — results appear here once enough of them reach a stop or a target.</div>';
+  const col={cost:'dn',saved:'up',even:'',few:'',none:''}, tag={cost:'costing opportunities',saved:'earning its place',even:'neither',few:'too few to judge',none:''};
+  const rows=A.rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+r.n+(r.open?' <span class="mut">(+'+r.open+' open)</span>':'')+'</td><td>'+(r.n?Math.round(r.tp1*100)+'%':'–')+'</td><td>'+(r.n?Math.round(r.win*100)+'%':'–')+'</td><td>'+(r.n?fR(r.avgR):'–')+'</td><td class="'+(col[r.read]||'')+'">'+esc(tag[r.read]||'')+'</td></tr>').join('');
+  let h='<div class="tw"><table class="t"><tr><th>Gate that kept the setup out</th><th>Closed</th><th>Reached target 1</th><th>Would have won</th><th>Average R if taken</th><th>Reading</th></tr>'+rows+'</table></div>';
+  const t=A.total; if(t.n) h+='<div class="note" style="margin-top:8px">All gates together: '+t.n+' closed · reached target 1 in '+Math.round(t.tp1*100)+'% · average '+fR(t.avgR)+' if every kept-out setup had been taken.</div>';
+  const cost=A.rows.filter(r=>r.read==='cost');
+  if(cost.length) h+='<div class="warn" style="margin-top:8px"><b>Worth a look:</b> '+cost.map(r=>esc(r.name)).join(' · ')+' — the setups kept out would have won on average. That is a measurement on '+cost.reduce((a,r)=>a+r.n,0)+' hypothetical trades, not proof; loosen a gate only if it holds up over more of them.</div>';
+  return h+'<div class="note" style="margin-top:6px">These are <b>shadow trades</b>: the plan the engine had (entry, stop, three targets) followed on the next candles with the same rules, costs and fill assumptions as the real signals. Nobody traded them. A reading appears only after '+AUDIT.minN+' closed ones per gate, and "break-even" means within ±'+AUDIT.edge+'R. Open ones are not saved when the page closes; closed ones are.</div>';
+}
 function renderPerf(){
   const live=REG.trades('live'), lp=perf(live), open=REG.sigs.filter(s=>s.trade.state!=='CLOSED'&&s.src!=='test').length;
   $('perfWarn').innerHTML='<b>How to read this page.</b> Nothing here is a promise. Every number is <u>measured</u>: live signals this app generated in this browser (test signals are excluded), judged by the same fixed rules — fill at the next candle open, stop assumed first when one candle touches both stop and target, 50/30/20 scale-out, stop to break-even after TP1 and to TP1 after TP2, and an <u>assumed</u> round-trip cost by liquidity tier ('+['DEEP','GOOD','THIN','MICRO'].map(k=>k.toLowerCase()+' '+TRK.costByTier[k]+'%').join(' · ')+') plus funding. Short samples are noisy — the intervals show by how much.';
@@ -7798,6 +8090,7 @@ function renderPerf(){
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
+  h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   h+='<div class="panel"><div class="ph"><h2>STABILITY (EARLIER vs LATER TRADES)</h2><span class="sub">live signals, chronological</span></div><div class="pb">'+stabilityBlock(live)+'<div class="note" style="margin-top:6px">The detection rules are fixed — nothing is fitted to these trades — so a large gap between the earlier and later part, or between folds, means the result is not stable.</div></div></div>';
   if(lp.n) h+='<details class="panel"><summary class="ph"><h2>LIVE BREAKDOWNS — SIDE · ENGINE · CONVICTION TIER · SESSION · REGIME …</h2><span class="sub">'+lp.n+' closed live signals</span></summary><div class="pb">'+breakdowns(live)+'<div class="note">Small groups are noisy — read the n and the interval, not the headline percentage.</div></div></details>';
   const acc=paperAccount(live,SET.acct,SET.riskPct), pfo=portfolio();
@@ -7928,11 +8221,12 @@ function bind(){ fillEngineFilter();
   seg('segDir',v=>{ UI.dir=v; renderOpps(); }); seg('segStage',v=>{ UI.stage=+v; renderOpps(); });
   $('qSearch').oninput=e=>{ UI.q=e.target.value; renderOpps(); }; $('selVenue').onchange=e=>{ UI.venue=e.target.value; renderOpps(); }; $('selTier').onchange=e=>{ UI.tier=e.target.value; renderOpps(); };
   $('mSearch').oninput=e=>{ UI.mq=e.target.value; renderMarkets(); }; seg('segM',v=>{ UI.mf=v; renderMarkets(); }); seg('segMS',v=>{ UI.ms=v; renderMarkets(); });
-  $('fSearch').oninput=e=>{ UI.fq=e.target.value; renderSignals(); }; [['fDir','fdir'],['fCls','fcls'],['fGrade','fgrade'],['fHtf','fhtf'],['fConv','fconv'],['fEng','feng'],['fTf','ftf'],['fVenue','fvenue'],['fSort','fsort']].forEach(([id,k])=>{ $(id).onchange=e=>{ UI[k]=e.target.value; renderSignals(); }; });
+  $('fSearch').oninput=e=>{ UI.fq=e.target.value; renderSignals(); }; [['fDir','fdir'],['fCls','fcls'],['fGrade','fgrade'],['fHtf','fhtf'],['fStory','fstory'],['fConv','fconv'],['fEng','feng'],['fTf','ftf'],['fVenue','fvenue'],['fSort','fsort']].forEach(([id,k])=>{ $(id).onchange=e=>{ UI[k]=e.target.value; renderSignals(); }; });
   $('stRun').onclick=renderSelfTest;
   document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.tagName==='DETAILS'&&d.dataset&&d.dataset.k) UI.open[d.dataset.k]=d.open; },true);
   document.addEventListener('click',e=>{
     const pop=$('setPop'); if(pop.classList.contains('on')&&!e.target.closest('#setPop')&&!e.target.closest('#setBtn')) setPop(false);
+    const cc=e.target.closest('#sigActive .signal-card.compact[data-id]'); if(cc&&!e.target.closest('#sheet')){ const sg=REG.sigs.find(x=>x.id===cc.dataset.id); if(sg){ openDetail(sg.sym,sg.id); return; } }
     const t=e.target.closest('[data-sym]'); if(t&&!e.target.closest('summary,details')&&!e.target.closest('#sheet')){ openDetail(t.dataset.sym); return; }
     if(e.target.id==='btRun') runBacktestUI();
     if(e.target.id==='btClear'&&confirm('Delete all recorded signals, alerts and suppressed-setup records from this browser?')){ REG.sigs=[]; REG.alerts=[]; REG.lastKey={}; SUPP.length=0; save(); renderSettings(); renderSignals(); }
@@ -7940,7 +8234,7 @@ function bind(){ fillEngineFilter();
     if(e.target.id==='btNotif'&&'Notification' in window){ Notification.requestPermission().then(p=>{ SET.notify=(p==='granted'); save(); toast(p==='granted'?'Browser notifications enabled':'Notifications were not allowed by the browser','W'); }); } });
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-tfset]'); if(!b) return; const id=b.dataset.tfset, i=SET.tfs.indexOf(id); if(i>=0) SET.tfs.splice(i,1); else SET.tfs.push(id); SET.tfs=TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0); save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='radar') renderEngineRadar(); });
   document.addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.set; if(!k) return; let v=e.target.value; if(v==='true') v=true; else if(v==='false') v=false; else if(v!==''&&!isNaN(+v)) v=+v; if(k==='acct'&&!(v>=100)) v=SET.acct; SET[k]=v; if(k==='scalp') applyScalp(v); CAL=null; save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='perf') renderPerf(); if(UI.tab==='bt') renderBT(); if(k==='spotN'||k==='spotOn'){ UI.spotVer=-1; setTimeout(spotTick,0); if(k==='spotOn'&&applySpotTab()&&UI.tab==='spot') showTab('radar'); else if(UI.tab==='spot') renderSpot(true); } });
-  document.addEventListener('keydown',e=>{ if(e.key==='Escape'){ if(UI.sel) closeDetail(); else setPop(false); } });
+  document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.classList&&e.target.classList.contains('compact')&&e.target.dataset.id){ const sg=REG.sigs.find(x=>x.id===e.target.dataset.id); if(sg){ e.preventDefault(); openDetail(sg.sym,sg.id); return; } } if(e.key==='Escape'){ if(UI.sel) closeDetail(); else setPop(false); } });
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 async function boot(){
