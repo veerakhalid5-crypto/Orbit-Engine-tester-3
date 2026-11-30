@@ -3694,6 +3694,77 @@ function dLoneCandle(F,t,out){
 _DET.push(dParabolic,dImpulseFlag,dORB,dEmaCross,dLoneCandle);
 if(typeof module!=='undefined') module.exports={ENGINE_M3,_cdl,_eff,dParabolic,dImpulseFlag,dORB,dEmaCross,dLoneCandle,loneFind,loneStatus,LONE_ST};
 
+/* ===== src/engine/adv_m4.js ===== */
+/* ================================================================
+   ORBIT METHODS · BATCH 4 — how a pumped (or dumped) coin turns (pure — no DOM, no network, causal: bar t uses candles <= t only)
+     E71  Distribution breakdown / base breakout    a fast leg (>= 6 ATR), a first drop, a REBOUND THAT FAILS TO MAKE A NEW EXTREME (a lower high / a double top),
+                                                    then the first close beyond the neckline — the way most pumps end on the coins the trader fears to short.
+   Why it exists: E66 needs ONE climax candle with a rejection wick; E68 needs a clean flag.  A pump on a thin coin often ends differently — no single candle, but a top that is
+   tested twice, loses volume on the retest and then breaks its neckline.  This is that model, with the stop above the LOWER high (so the risk is smaller than a stop above the spike).
+   Down version = pump top → short (the mirror image is the base after a dump → long).  Everything below is written for the short; the long is the same picture upside down.
+     LEG        the highest high P among the last 3 … 30 candles, nothing higher since; the base B = the lowest low in the 30 … 4 candles before P; P − B >= 6 ATR; efficiency of the leg >= 0.40.
+     REBOUND    after P the price fell, then rebounded to a RETEST high R at least 3 candles after P, R <= P (a lower high or a double top), and the fall between P and R was >= 1 ATR deep
+                (the neckline N = the lowest low between P and R); the rebound recovered >= 35 % of that fall.
+     TRIGGER    the FIRST close below N (by >= 0.1 ATR) after R is on the latest candle or the one before: a bearish body closing in the bottom 40 % of its range, range >= 0.9 ATR or volume >= 1.2 x normal.
+                Nothing traded above R (+0.1 ATR) since R.
+     NOT CHASING  the close is <= 1.5 ATR below N and the leg has given back <= 55 %.
+     PLAN       stop = R + 0.2 ATR (risk 0.5 – 4 ATR); targets = 50 % and 78.6 % retracement of the leg, or — when those are too close — N minus 0.5 and 1.0 x the pattern height (P − N); the first target >= 1.2 x the risk away.
+   Strength is how cleanly the picture is formed — NOT a win probability: 0.50 + leg >= 9 ATR (+0.03) + a rejection candle at the peak (+0.04) + a double top within 0.35 ATR (+0.03)
+   + volume fading on the retest (+0.03) + breakdown volume >= 1.5 x (+0.03) + close in the bottom 25 % (+0.02) − 0.03 per candle of age, capped at 0.68.  Not validated on crypto here.
+   ================================================================ */
+const ENGINE_M4=[
+ _E(71,'Distribution breakdown / base breakout (lower high + neckline break after a fast leg)','PATT','signal','full','candles',['Distribution reversal: lower high and neckline break (pump top)','Accumulation reversal: higher low and neckline break (dump base)'],'a fast leg of >= 6 ATR, a first drop, a rebound that fails to make a new extreme (lower high / double top) and then the first close beyond the neckline; the stop sits above the LOWER high, targets are the 50 % / 78.6 % retracement of the leg. The usual end of a pump on a thin coin; a pump can still resume, so the stop is part of the trade. Not validated on crypto here')
+];
+ENGINE_M4.forEach(e=>{ ENG_BY[e.id]=e; ENGINE_EXT.push(e); ENGINE_ALL.push(e); });
+
+function dDistribution(F,t,out){
+  if(t<50||!F.rv) return; const aT=F.atr[t], px=F.C[t]; if(!(aT>0)) return;
+  for(const d of [-1,1]){
+    const top=d<0, S=top?1:-1;
+    /* oriented prices: for the base version every price is negated, so the pattern is always a top that breaks down */
+    const hi=k=>top?F.H[k]:-F.L[k], lo=k=>top?F.L[k]:-F.H[k], cl=k=>S*F.C[k], pr=v=>S*v;
+    let p=-1,pv=-Infinity; for(let k=t-3;k>=Math.max(40,t-30);k--) if(hi(k)>pv){ pv=hi(k); p=k; }
+    if(p<0) continue; for(let k=p+1;k<=t;k++) if(hi(k)>pv){ p=-1; break; } if(p<0) continue;
+    const aP=F.atr[p]; if(!(aP>0)) continue;
+    let b=-1,bv=Infinity; for(let k=Math.max(0,p-30);k<=p-4;k++) if(lo(k)<bv){ bv=lo(k); b=k; } if(b<0) continue;
+    const leg=pv-bv; if(!(leg>=6*aP)) continue;
+    const eff=_eff(F,b,p); if(eff<.40) continue;
+    /* the retest high R: a fractal high at least 3 candles after P, not above P, with the rebound recovering >= 35 % of the fall */
+    let r=-1,rv=-Infinity,nk=Infinity;
+    for(let k=p+3;k<=t-1;k++){
+      if(!(hi(k)>=hi(k-1)&&hi(k)>=hi(k+1))||hi(k)>pv||hi(k)<=rv) continue;
+      let n2=Infinity; for(let j=p+1;j<=k;j++) if(lo(j)<n2) n2=lo(j);
+      if(pv-n2>=1.0*aT&&(hi(k)-n2)/(pv-n2)>=.35){ r=k; rv=hi(k); nk=n2; } }
+    if(r<0) continue;
+    /* the first close below the neckline after the retest: on the last two candles, and nothing above R since */
+    let m=-1; for(let k=r+1;k<=t;k++){ if(cl(k)<nk-.1*aT){ m=k; break; } } if(m<0||m<t-1) continue;
+    let broke=false; for(let k=r+1;k<=t;k++) if(hi(k)>rv+.1*aT){ broke=true; break; } if(broke) continue;
+    const cm=_cdl(F,m), cpo=top?cm.cp:1-cm.cp, bear=top?F.C[m]<F.O[m]:F.C[m]>F.O[m];
+    if(!(bear&&cpo<=.4&&(cm.rg>=.9*aT||F.rv[m]>=1.2))) continue;
+    if(cl(t)<nk-1.5*aT||(pv-cl(t))/leg>.55) continue;
+    const inval=pr(rv)+S*.2*aT, risk=Math.abs(px-inval); if(!(top?inval>px:inval<px)||risk<.5*aT||risk>4*aT) continue;
+    const hgt=pv-nk; let tg=[pr(pv-.5*leg),pr(pv-.786*leg)].filter(g=>top?g<px-.3*aT:g>px+.3*aT);
+    if(!tg.length||Math.abs(px-tg[0])<1.2*risk) tg=[pr(nk-.5*hgt),pr(nk-hgt)].filter(g=>top?g<px-.3*aT:g>px+.3*aT);
+    if(!tg.length||Math.abs(px-tg[0])<1.2*risk) continue;
+    let pkRv=0,rej=false; for(let k=Math.max(b+1,p-1);k<=Math.min(t,p+1);k++){ if(F.rv[k]>pkRv) pkRv=F.rv[k]; const c=_cdl(F,k), wk=top?c.up:c.dn, cpk=top?c.cp:1-c.cp; if(F.rv[k]>=2&&(wk>=.4||cpk<=.4)) rej=true; }
+    const dbl=pv-rv<=.35*aT, fade=pkRv>0&&F.rv[r]<=.8*pkRv, age=t-m;
+    const s=Math.min(.68,.50+(leg>=9*aP?.03:0)+(rej?.04:0)+(dbl?.03:0)+(fade?.03:0)+(F.rv[m]>=1.5?.03:0)+(cpo<=.25?.02:0)-.03*age);
+    const nm=top?'Pump top':'Dump base';
+    out.push(_hit('E71',top?'Distribution reversal: lower high and neckline break (pump top)':'Accumulation reversal: higher low and neckline break (dump base)',d,s,[
+      (top?'Fast run-up ':'Fast sell-off ')+pf(pr(bv))+' → '+pf(pr(pv))+' = '+(leg/aP).toFixed(1)+' ATR in '+(p-b)+' candles (efficiency '+eff.toFixed(2)+')'+(rej?', with a high-volume rejection candle at the '+(top?'peak':'low'):''),
+      'The rebound failed: '+(dbl?'a double '+(top?'top':'bottom')+' (retest within '+((pv-rv)/aT).toFixed(2)+' ATR of the '+(top?'peak':'low')+')':'a '+(top?'lower high ':'higher low ')+pf(pr(rv))+' '+((pv-rv)/aT).toFixed(1)+' ATR '+(top?'under':'over')+' the extreme')+(fade?', on fading volume (×'+F.rv[r].toFixed(1)+' against ×'+pkRv.toFixed(1)+' at the extreme)':''),
+      'Neckline break: a '+(top?'bearish':'bullish')+' candle ('+(age===0?'just closed':age+' candle'+(age===1?'':'s')+' ago')+') closed '+pf(F.C[m])+' '+(top?'below':'above')+' the neckline '+pf(pr(nk))+', volume ×'+F.rv[m].toFixed(1)+' — the first close beyond it'],
+      {inval,tgt:tg,entry:[px-.25*aT,px+.25*aT],age,lvl:pr(nk),
+        meta:{model:nm+' — '+(top?'lower high':'higher low')+' and neckline break',shift:'BOS',reversal:true,counter:true,
+          expect:'when the rebound cannot make a new '+(top?'high':'low')+' and the neckline gives way, the leg is usually given back: '+pf(tg[0])+(tg[1]?' → '+pf(tg[1]):'')+'; a '+(top?'pump':'dump')+' can also resume, which is why the stop sits beyond the retest',
+          checks:['fast leg ≥ 6 ATR (efficiency ≥ 0.40) ending at '+pf(pr(pv)),'a failed rebound: the retest is '+(top?'at or under':'at or over')+' the extreme and the fall before it was ≥ 1 ATR deep','the first close beyond the neckline, bodied, in the '+(top?'bottom':'top')+' 40 % of its range','not chasing: ≤ 1.5 ATR beyond the neckline, ≤ 55 % of the leg given back'],
+          exit:'stop '+pf(inval)+' (beyond the retest '+pf(pr(rv))+' + 0.2 ATR); targets '+pf(tg[0])+(tg[1]?' → '+pf(tg[1]):'')+'; stand aside if price closes beyond '+pf(pr(rv))+' again (the rebound was not a failure)',
+          leg:[pr(bv),pr(pv)],retest:pr(rv),neck:pr(nk),double:dbl,fade,confirmed:true}}));
+  }
+}
+_DET.push(dDistribution);
+if(typeof module!=='undefined') module.exports={ENGINE_M4,dDistribution};
+
 /* ===== src/engine/methods.js ===== */
 /* ================================================================
    THE 50 TRADING METHODS ↔ THE ENGINES (pure — no DOM, no network)
@@ -3714,7 +3785,7 @@ const METHODS=[
    'stop beyond the structure that fails (the raided extreme or the far edge of the zone); targets = the next unswept liquidity pools in order; the card prints the exit plan',{note:'inverse fair-value gap, balanced price range and breaker reactions live in engine 2. The Venom model (session raid and reversal) has no engine of its own — the Judas swing and Power-of-Three engines cover session raids. One Shot One Kill is a selection discipline, not a pattern: Settings → Signal strictness (Precision) is the nearest thing the engine has'}),
  _M(2,'Smart Money Concepts (SMC)','institutions leave footprints — structure breaks, order blocks and liquidity grabs — and price returns to them',['E02','E08','E53','E70'],
    ['break of structure','change of character','order block','unabsorbed lone candle (order-block / imbalance draw)','liquidity pools (equal highs / lows)','inducement','mitigation'],'stop beyond the order block / the swept swing; targets = the opposite liquidity pool, then the next higher-timeframe level'),
- _M(3,'Wyckoff method','large operators accumulate and distribute inside ranges; springs, upthrusts and tests mark the turn',['E11'],
+ _M(3,'Wyckoff method','large operators accumulate and distribute inside ranges; springs, upthrusts and tests mark the turn',['E11','E71'],
    ['accumulation / distribution range','spring','upthrust','test','sign of strength / weakness','markup / markdown'],'stop beyond the spring / upthrust extreme; targets = the other side of the range, then the range height projected',{note:'phases are read from candles only; the composite-operator tape is not available'}),
  _M(4,'Volume Spread Analysis (VSA)','the relation of volume to candle spread and close shows who is in control: effort without result means absorption',['E62'],
    ['selling / buying climax','stopping volume','test (no supply / no demand)','effort vs result','absorption'],'stop beyond the climax extreme; targets = the nearest unswept liquidity',{note:'a climax or absorption candle is reported only after a test, a sign of strength or a close away confirms it (within 3 candles); a lone "no supply / no demand" bar is not a signal'}),
@@ -3828,7 +3899,7 @@ function methodBasis(sig){
 const BASIS_OF={E02:'SMC',E08:'SMC · supply / demand zone',E11:'Wyckoff',E05:'Trendline',E06:'Chart pattern',E24:'Harmonic pattern',E65:'Gann',E23:'Elliott wave',
   E04:'Market structure',E07:'Breakout / retest',E55:'ICT · optimal trade entry',E63:'Turtle breakout',E64:'Dow theory',E67:'Opening-range breakout',E68:'Flag / bounce pattern',
   E01:'Order flow',E62:'Volume spread analysis',E66:'Exhaustion (blow-off / capitulation)',E03:'Volume profile',E18:'VWAP',E19:'Market profile',E10:'Momentum',E31:'Volatility squeeze',E32:'Momentum',
-  E69:'EMA 99 / 200 cross',E70:'SMC · lone-candle zone',E15:'Relative strength',E20:'Mean reversion',E26:'Trend model',E38:'Regression channel',E58:'ICT · Turtle Soup'};
+  E69:'EMA 99 / 200 cross',E70:'SMC · lone-candle zone',E71:'Wyckoff · distribution / accumulation break',E15:'Relative strength',E20:'Mean reversion',E26:'Trend model',E38:'Regression channel',E58:'ICT · Turtle Soup'};
 function basisOf(eid){
   if(BASIS_OF[eid]) return BASIS_OF[eid]; const n=+String(eid).slice(1); if(n>=51&&n<=61) return 'ICT'; const E=ENG_BY[eid]; return E?(E.cluster==='SMC'?'SMC':E.cluster==='STRUCT'?'Market structure':E.cluster==='MOM'?'Momentum':E.cluster==='FLOW'?'Order flow':E.name):null;
 }
@@ -3897,7 +3968,9 @@ const sumF=(bars,f,a,b)=>{ let s=0; for(let i=a;i<=b;i++) s+=f(bars[i]); return 
 const share=(Q,q)=>q>0?clip(Q/q,0,1):.5;
 
 const ENG={minBars:70,
-  liqTier:b=>b>=100000?'DEEP':b>=20000?'GOOD':b>=3000?'THIN':'MICRO',
+  /* $ traded per minute → depth class.  The crypto scale is calibrated on perpetuals whose price is made on the exchange itself, where a thin book is easy to push.  A TradFi perpetual (gold, oil, gas, stocks, indices) is anchored to a real market
+     that is far deeper than the perp, so a small book there means slippage, not manipulation: its scale is 1/6 of the crypto one. */
+  liqTier:(b,cat)=>{ const k=cat&&cat!=='crypto'?6:1; return b>=100000/k?'DEEP':b>=20000/k?'GOOD':b>=3000/k?'THIN':'MICRO'; },
   stageName:['none','EARLY WATCH','PRE-PUMP ALERT','PUMP INITIATION','PUMP CONFIRMATION','EXHAUSTION / REVERSAL RISK'],
   stageNameDn:['none','EARLY DUMP WATCH','PRE-DUMP ALERT','DUMP INITIATION','DUMP CONFIRMATION','CAPITULATION / BOUNCE RISK']};
 
@@ -3921,7 +3994,7 @@ function computeA0(bars,L,ctx){
   const q1=k.q, q3=sumF(bars,x=>x.q,L-2,L), q5=sumF(bars,x=>x.q,L-4,L), q15=sumF(bars,x=>x.q,L-14,L);
   const Q3=sumF(bars,QF,L-2,L), Q5=sumF(bars,QF,L-4,L), Q15=sumF(bars,QF,L-14,L);
   const n5=sumF(bars,x=>x.n,L-4,L), prev=sumF(bars,x=>x.q,L-14,L-5)/10;
-  const M={L,t:k.t,px,B,nB,szB,s1,tier:ENG.liqTier(B),
+  const M={L,t:k.t,px,B,nB,szB,s1,tier:ENG.liqTier(B,ctx.cat),
     rv1:q1/B,rv3:q3/(3*B),rv5:q5/(5*B),rv15:q15/(15*B),acc:(q3/3)/Math.max(prev,B*.5),
     rn5:(n5/5)/nB,szR:(q5/Math.max(n5,1))/szB,bs1:share(QF(k),k.q),bs3:share(Q3,q3),bs5:share(Q5,q5),bs15:share(Q15,q15),
     d3:(2*Q3-q3),d5:(2*Q5-q5),d15:(2*Q15-q15),q24:ctx.q24||0};
@@ -4105,7 +4178,7 @@ function fmtMoney(x){ return x>=1e9?(x/1e9).toFixed(1)+'B':x>=1e6?(x/1e6).toFixe
 function liqPrice(entry,dir,lev){ return entry*(1-dir*(1/lev-.005)); }
 
 /* ---------------- trade plan ---------------- */
-function makePlan(dir,bars,L,M,atr5,levels,swing,ov){
+function makePlan(dir,bars,L,M,atr5,levels,swing,ov,hunt){
   const px=bars[L].c; let lowLo=Infinity,highHi=-Infinity;
   for(let i=L-7;i<=L;i++){ lowLo=Math.min(lowLo,bars[i].l); highHi=Math.max(highHi,bars[i].h); }
   const a=Math.max(atr5||0,px*M.s1/100*Math.sqrt(5)*1.1);
@@ -4121,6 +4194,13 @@ function makePlan(dir,bars,L,M,atr5,levels,swing,ov){
     else if(risk<=4*a){ tac={sl:ov.sl,risk:r2,atr:r2/a,kind:'extreme'}; if(risk<1.5*a){ sl=px-dir*1.5*a; risk=1.5*a; } }   /* keep the nearer recent-extreme stop, never tighter than 1.5 ATR (a stop inside the noise is not a plan) */
     else if(r2<=9*a){ sl=px-dir*3*a; risk=3*a; tac={sl:ov.sl,risk:r2,atr:r2/a,kind:'atr'}; }            /* both are far: a 3-ATR stop, the idea is a late one */
     else{ sl=ov.sl; risk=r2; } }                                                                    /* more than 9 ATR past the structure: really too late (hard block below) */
+  /* STOP-HUNT PROTECTION: a stop that sits ON a significant, not-yet-raided liquidity pool is the obvious place for the raid wick to go — it is moved to just beyond the pool (the usual raid depth × the coin's hunt multiplier:
+     deeper on thin coins).  The risk grows, so the quantity shrinks (size = risk ÷ distance) and the reward multiples shrink with it — the gates below see the REAL stop. */
+  let hunted=null;
+  if(hunt&&hunt.led&&hunt.led.a>0){ const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above;
+    const hit=(side||[]).filter(P=>P.sig&&P.st!=='swept'&&Math.abs(P.p-sl)<=LIQ.stopAt*la&&((dir>0&&P.p<px)||(dir<0&&P.p>px))).sort((x,y)=>Math.abs(x.p-sl)-Math.abs(y.p-sl))[0];
+    if(hit){ const safe=dir>0?hit.p-(LIQ.raid+.05)*la*hunt.mul:hit.p+(LIQ.raid+.05)*la*hunt.mul;
+      if(dir>0?safe<sl:safe>sl){ hunted={from:sl,to:safe,pool:hit.txt,st:hit.st,mul:hunt.mul}; sl=safe; risk=(px-sl)*dir; } } }
   if(risk<.8*a){ sl=px-dir*.8*a; risk=.8*a; }
   const tooWide=risk>4*a;
   const entry={mid:px,lo:dir>0?px-.2*a:px-.1*a,hi:dir>0?px+.1*a:px+.2*a};
@@ -4132,7 +4212,7 @@ function makePlan(dir,bars,L,M,atr5,levels,swing,ov){
   const t2=cands.find(x=>R(x)>=Math.max(far?2.6:2.2,tps[0].r+.5)&&R(x)<=m2); tps.push(t2?{p:t2.p,r:R(t2),src:t2.src}:{p:px+dir*Math.max(p2,tps[0].r+1)*risk,r:Math.max(p2,tps[0].r+1),src:'risk-multiple projection'});
   const t3=cands.find(x=>R(x)>=tps[1].r+.8&&R(x)<=m3); tps.push(t3?{p:t3.p,r:R(t3),src:t3.src}:{p:px+dir*Math.max(p3,tps[1].r+1.4)*risk,r:Math.max(p3,tps[1].r+1.4),src:'risk-multiple projection'});
   const near=cands.find(x=>x.block&&R(x)>0);      // only a strong opposing order block blocks the way; liquidity pools are targets, not walls
-  return {dir,entry,px,sl,risk,riskPct:risk/px*100,atr:a,tps,room:near?R(near):9,roomSrc:near?near.src:'',tooWide,tac,
+  return {dir,entry,px,sl,risk,riskPct:risk/px*100,atr:a,tps,room:near?R(near):9,roomSrc:near?near.src:'',tooWide,tac,hunt:hunted,
     liq10:liqPrice(px,dir,10),liq25:liqPrice(px,dir,25)};
 }
 
@@ -4203,7 +4283,9 @@ function gateSignal(ev,dir,bars,L,ctx,deep,o){
     else add(adv.tier!=='VETOED',txt,false);
     if(o.advVeto&&adv.veto.length) add(false,'Institutional veto: '+adv.veto[0]);
   }else if(o.advTier) add(false,'Institutional confluence could not be evaluated (not enough 5-minute history)');
-  const plan=makePlan(dir,bars,L,M,deep&&deep.atr5,deep&&deep.levels,deep&&deep.swing,o.indep&&top?{sl:top.inval,tgt:top.tgt,far:!!o.far}:null);
+  let hunt=null; try{ const F=ctx&&ctx.hunt===true&&deep&&deep.rep&&deep.rep.F; if(F&&typeof liquidityLedger==='function'){ const led=liquidityLedger(F,F.n-1,bars[L].c); if(led) hunt={led,mul:typeof shieldHuntMul==='function'?shieldHuntMul(ctx):1}; } }catch(e){ hunt=null; }
+  const plan=makePlan(dir,bars,L,M,deep&&deep.atr5,deep&&deep.levels,deep&&deep.swing,o.indep&&top?{sl:top.inval,tgt:top.tgt,far:!!o.far}:null,hunt);
+  if(plan.hunt) add(true,'Stop placed beyond the liquidity pool it sat on: '+plan.hunt.pool+' ('+plan.hunt.st+') — moved from '+pf(plan.hunt.from)+' to '+pf(plan.hunt.to)+' so the usual raid wick does not take it'+(plan.hunt.mul>1?' (raids run deeper on this kind of coin: ×'+plan.hunt.mul+')':'')+'; the size shrinks to keep the same money at risk',false);
   if(plan.tac&&!plan.tooWide){ const tx='the level that invalidates this idea ('+pf(plan.tac.sl)+') is '+plan.tac.atr.toFixed(1)+' ATR away — the stop here is the '+(plan.tac.kind==='atr'?'3-ATR stop from price — a late entry':'nearer recent extreme')+' ('+(plan.risk/plan.atr).toFixed(1)+' ATR, '+plan.riskPct.toFixed(2)+'%); a close beyond '+pf(plan.tac.sl)+' is a deeper failure, size for the stop shown';
     add(false,'Stop is tactical: '+tx); g[g.length-1].waive=tx; }
   add(!plan.tooWide,!plan.tooWide?'Stop is logical ('+plan.riskPct.toFixed(2)+'% away, '+(plan.risk/plan.atr).toFixed(1)+' ATR)':'Stop would be '+(plan.risk/plan.atr).toFixed(1)+' ATR away — too wide (late entry)');
@@ -5702,7 +5784,7 @@ function liqStance(led,dir,o){
   if(bh&&(!nx||bh.w>1.5*nx.w)){ out.behind={txt:bh.txt,st:bh.st,p:bh.p,dist:bh.dist}; add('pull-back',-2,0,'a stronger '+(up?'sell':'buy')+'-side pool ('+bh.txt+', '+bh.st+') sits only '+bh.dist.toFixed(1)+' ATR behind the entry — price may be drawn there first'); out.flags.push('liquidity behind entry'); }
   /* 4 — a stop that sits on a pool is the obvious stop-hunt */
   if(_lf(o.stop)){ const hit=back.filter(P=>P.sig&&Math.abs(P.p-o.stop)<=LIQ.stopAt*a&&((up&&P.p<entry)||(!up&&P.p>entry))).sort((x,y)=>Math.abs(x.p-o.stop)-Math.abs(y.p-o.stop))[0];
-    if(hit){ const safe=up?hit.p-(LIQ.raid+.05)*a:hit.p+(LIQ.raid+.05)*a; out.exposure={txt:hit.txt,st:hit.st,p:hit.p,gap:Math.abs(hit.p-o.stop)/a,safe,riskX:risk>0?Math.abs(entry-safe)/risk:null};
+    if(hit&&!(up?o.stop<=hit.p-(LIQ.raid+.05)*a:o.stop>=hit.p+(LIQ.raid+.05)*a)){ const safe=up?hit.p-(LIQ.raid+.05)*a:hit.p+(LIQ.raid+.05)*a; out.exposure={txt:hit.txt,st:hit.st,p:hit.p,gap:Math.abs(hit.p-o.stop)/a,safe,riskX:risk>0?Math.abs(entry-safe)/risk:null};
       if(hit.st!=='swept'){ add('stop-hunt',-2,0,'the stop sits at '+hit.txt+' ('+hit.st+'): the usual raid wick reaches it — beyond the pool it would be '+(typeof pf==='function'?pf(safe):safe.toFixed(4))+(out.exposure.riskX?' (risk ×'+out.exposure.riskX.toFixed(2)+')':'')); out.flags.push('stop on a liquidity pool'); } } }
   out.pts=Math.max(-8,Math.min(8,Math.round(out.parts.reduce((s,x)=>s+x.p,0)*10)/10));
   out.txt=out.parts.map(x=>x.txt);
@@ -5866,6 +5948,253 @@ function precRank(s){ const st=s&&s.story&&s.story.score!=null?s.story.score:nul
 function isTopSetup(s){ return !!(s&&s.src!=='test'&&s.story&&s.story.score!=null&&s.story.score>=80&&(s.cls||'A')==='A'&&(!s.uq||s.uq.score>=55)); }
 if(typeof module!=='undefined') module.exports={precRank,isTopSetup,STORY_W,STORY_NAME,STORY_ORDER,STORY_TIERS,STORY_MIN_LINKS,storyBucket,storyTier,setupStory,storyCompact};
 
+/* ===== src/engine/mi_struct.js ===== */
+'use strict';
+/* ============================================================================================================================
+   mi_struct.js — STRUCTURE FIRST: a trade follows the structure of the timeframes ABOVE the one it is taken on (pure — no DOM, no network).
+
+   The trader's observation: a small-timeframe long while the 1-hour / 4-hour structure is a downtrend works as a scalp now and then — and when the bigger structure shifts into the small timeframe it is dumped, stop hit.
+   The older higher-timeframe check (htfCheck) only called a CONFLICT when BOTH the 4h and the 1d opposed, and by default it only wrote a note.  This check is relative to the signal's own timeframe:
+     · every timeframe has PARENTS (a 15m signal: the 1h and the 4h; a 5m signal: the 15m, the 1h and the 4h; a 1h signal: the 4h and the 1d …) with a weight each, the nearer big timeframe weighing most
+     · each parent votes with the structure it shows (swing structure; with no trend, a fresh break of structure; else neutral) — a parent whose price sits inside / right at a strong OPPOSING zone loses one step of its vote
+     · the share of the weight that opposes the trade decides:  AGAINST >= 50 %  ·  PARTLY 30 – 50 %  ·  WITH (>= 50 % supports, < 30 % opposes)  ·  MIXED otherwise  ·  UNKNOWN when no parent has data
+   AGAINST keeps the signal out.  The one exception is a REVERSAL WITH PROOF: a swept pool and a structure shift with displacement (the setup story), taken at an extreme of the parent's dealing range or inside a supporting parent zone,
+   never on the 1-minute timeframe — it is issued as class B with half the size.  Whether the rule earns its place is measured: every setup it keeps out is followed as a shadow trade (audit group "struct").
+   ============================================================================================================================ */
+const STRUCT_PARENTS={
+  '1m':[['15m',.3],['1h',.4],['4h',.3]], '3m':[['15m',.3],['1h',.4],['4h',.3]], '5m':[['15m',.25],['1h',.4],['4h',.35]],
+  '15m':[['1h',.55],['4h',.45]], '30m':[['1h',.45],['4h',.55]], '45m':[['2h',.4],['4h',.6]],
+  '1h':[['4h',.55],['1d',.45]], '2h':[['4h',.5],['1d',.5]], '4h':[['1d',.6],['1w',.4]], '6h':[['1d',.6],['1w',.4]], '12h':[['1d',.6],['1w',.4]], '1d':[['1w',1]]
+};
+const STRUCT_AGAINST=.5, STRUCT_PARTLY=.3;
+const _stA=v=>v>0?'▲':v<0?'▼':'–';
+/* the direction a timeframe's structure shows: its swing trend; with none, a break of structure in the last 10 candles; else 0 */
+function structDir(x){ if(!x||!x.ok) return null; if(x.trend) return x.trend>0?1:-1; if(x.last&&x.last.dir&&x.last.age<=10) return x.last.dir>0?1:-1; return 0; }
+/* h = the multi-timeframe picture (buildHtf), dir = +1 / -1, tf = the timeframe of the signal; opt.story = the compact setup story, opt.shieldLevel = the manipulation level */
+function parentCheck(h,dir,tf,opt){
+  opt=opt||{}; const chain=STRUCT_PARENTS[tf]||STRUCT_PARENTS['15m'], out={state:'UNKNOWN',conflict:false,partly:false,rows:[],oppW:0,supW:0,notes:[],tf,exception:null};
+  if(!h||!h.ok||!h.tf){ out.txt='no higher-timeframe data yet — the structure above this timeframe could not be judged'; return out; }
+  let tw=0,ow=0,sw=0; const sup=[],opp=[];
+  chain.forEach(([id,w])=>{ const x=h.tf[id], v=structDir(x); if(v==null){ out.rows.push({id,v:null,s:null,w,obst:false}); return; }
+    let s=v*dir, obst=false;
+    const z=(x.zones||[]).find(q=>q.dir===-dir&&q.q>=70&&(q.inside||q.dist<=.5)); if(z){ obst=true; s=s>0?0:-1; out.notes.push('price is '+(z.inside?'inside':'right at')+' a '+id+' '+(z.label||'zone')+' (quality '+z.q+') that opposes the trade'); }
+    out.rows.push({id,v,s,w,obst}); tw+=w; if(s<0){ ow+=w; opp.push(id); } else if(s>0){ sw+=w; sup.push(id); } });
+  if(!tw){ out.txt='none of the parent timeframes ('+chain.map(c=>c[0]).join(', ')+') has enough history yet'; return out; }
+  out.oppW=ow/tw; out.supW=sw/tw;
+  out.state=out.oppW>=STRUCT_AGAINST?'AGAINST':out.oppW>=STRUCT_PARTLY?'PARTLY':out.supW>=.5?'WITH':'MIXED'; out.conflict=out.state==='AGAINST'; out.partly=out.state==='PARTLY';
+  const row=out.rows.map(r=>r.id+' '+(r.v==null?'n/a':_stA(r.v))+(r.obst?'⚑':'')).join(' · ');
+  out.txt=row+' → '+(out.state==='AGAINST'?opp.join(' and ')+' structure opposes a '+(dir>0?'long':'short')+' on '+tf:out.state==='PARTLY'?'partly against: '+opp.join(' and ')+' opposes':out.state==='WITH'?'the structure above agrees':'mixed — nothing above clearly opposes, nothing clearly supports')+(out.notes.length?' · '+out.notes[0]:'');
+  /* the one exception: a reversal with proof (never on the 1-minute timeframe, never with an extreme manipulation level) */
+  if(out.conflict&&tf!=='1m'&&opt.shieldLevel!=='EXTREME'){
+    const lk=k=>{ const l=opt.story&&opt.story.links?opt.story.links.find(q=>q.k===k):null; return l&&l.v!=null?l.v:null; };
+    const raid=lk('raid'), shift=lk('shift'), proofStory=raid!=null&&raid>=.75&&shift!=null&&shift>=1;
+    const px=chain.map(([id])=>h.tf[id]).find(x=>x&&x.ok&&x.pd!=null), pdOK=px?(dir>0?px.pd<=.25:px.pd>=.75):false;
+    const zone=chain.map(([id])=>({id,z:((h.tf[id]&&h.tf[id].zones)||[]).find(q=>q.dir===dir&&q.q>=65&&(q.inside||q.dist<=.5))})).find(c=>c.z);
+    if(proofStory&&(pdOK||zone)) out.exception={ok:true,txt:'reversal with proof: '+(dir>0?'sell-side':'buy-side')+' liquidity was swept and structure shifted with displacement, at '+(zone?'a supporting '+zone.id+' '+(zone.z.label||'zone'):'the '+(dir>0?'discount':'premium')+' extreme of the '+(px?chain.find(c=>h.tf[c[0]]===px)[0]:'parent')+' range')};
+    else out.exception={ok:false,txt:'no proof of a reversal: '+(!proofStory?'the sweep + structure shift with displacement is not complete':'it is not at a dealing-range extreme or a supporting parent zone')};
+  }
+  return out;
+}
+function parentCompact(p){ return p?{state:p.state,oppW:Math.round(p.oppW*100),supW:Math.round(p.supW*100),rows:p.rows.map(r=>({id:r.id,v:r.v,obst:r.obst})),txt:String(p.txt||'').slice(0,220),ex:p.exception?{ok:p.exception.ok,txt:String(p.exception.txt).slice(0,200)}:null}:null; }
+if(typeof module!=='undefined') module.exports={STRUCT_PARENTS,STRUCT_AGAINST,STRUCT_PARTLY,structDir,parentCheck,parentCompact};
+
+/* ===== src/engine/mi_manip.js ===== */
+'use strict';
+/* ============================================================================================================================
+   mi_manip.js — THE MANIPULATION SHIELD (pure — no DOM, no network, no clock: the caller passes the time).
+
+   The trader's problem, in his words: a coin that looks like a SUPPLY zone to short runs 2 – 4 times further, a DEMAND zone to buy is dumped through.  On the top gainers and the thin tail of the market that is not bad luck, it is how the
+   move is made: the zone is where the stops sit, so price is taken THROUGH it first.  A zone is only a zone once price has been seen to REJECT it.  This file turns that into rules.
+
+   1 · WHO IS THIS COIN     tier by 24 h volume rank (core · liquid · mid · thin · micro; TradFi apart) and the coin's OWN record read from its daily candles: how often it had a pump day (an intraday run of >= 15 % or 3.5 x its normal
+                            daily range), how often that pump was given back by the close, what the price did 3 days after a pump day, how often it ran higher the next day (the squeeze rate), how often a breakout of the 20-day range failed.
+                            Every count is shown with its sample size; with fewer than 45 finished days there is no record and the coin is called short-history (new listings are the most manipulated).
+   2 · WHERE IS THE LEG     on 15-minute candles the biggest fast leg of the last ~16 h (>= 8 ATR and a minimum % per market type) and the PHASE it is in:
+                            RUNNING (at the high, no rejection) · HOLDING (near the high, no lower high) · CLIMAX (a high-volume rejection candle at the high) · TOPPING (lower high / failed retest / fading volume)
+                            · BREAKDOWN (the neckline broke) · PULLBACK · LATE (60 – 85 % given back) · RETRACED (>= 85 %).  A dump is the mirror image.
+   3 · THE VERDICT          for a trade AGAINST the leg (a short on a pump, a long on a dump): NO while it runs or holds, WAIT after a climax or a plain pullback, EARLY while it tops, OK after the neckline broke, LATE when most is gone.
+                            For a trade WITH the leg: fine while it runs; CAUTION at a climax; OVER once it is distributing / broken (buying into the turn).
+   4 · THE MARKET'S HOURS   gold / silver / oil / gas / indices follow their futures sessions, stocks the US cash session: when the underlying market is closed (weekend, overnight) the perpetual trades alone — thin, gappy, easier to push.
+   5 · RISK, SIZE, GATE     an additive risk score (documented below) -> level LOW / ELEVATED / HIGH / EXTREME, a size multiplier, and a gate ('guard' holds the trades that fight a running pump or buy into a distribution; 'strict' also holds the unconfirmed ones).
+   None of this is a probability.  The weights are design choices; what they are worth is measured in Performance (by risk level and by phase) and in the held-back audit (group "shield").
+   ============================================================================================================================ */
+const SH={minDays:45,pumpPct:.15,pumpK:3.5,core:10,liquid:25,mid:70,microQ:2e7,peakWin:64,baseWin:48,legATR:8,staleAge:40,cxVol:2.5,
+  legFloor:{crypto:.06,metal:.015,energy:.03,equity:.03,index:.012}};
+const SH_TIER_RISK={CORE:4,LIQUID:10,MID:22,THIN:38,MICRO:55,TRADFI:6};
+const SH_TIER_NAME={CORE:'Core (top 10 by volume)',LIQUID:'Liquid (top 25)',MID:'Mid-cap',THIN:'Thin alt',MICRO:'Micro-liquidity',TRADFI:'Traditional market'};
+const SH_HUNT_MUL={CORE:1,LIQUID:1,MID:1.25,THIN:1.6,MICRO:2,TRADFI:1};          /* how much deeper than the usual raid wick a stop is placed beyond a liquidity pool */
+const SH_LEVELS=[[60,'EXTREME'],[40,'HIGH'],[22,'ELEVATED'],[0,'LOW']];
+const SH_MUL={LOW:1,ELEVATED:.85,HIGH:.65,EXTREME:.45};
+const SH_PH={pump:{RUNNING:'Pump still running',HOLDING:'Holding near the high',CLIMAX:'Climax candle at the high',TOPPING:'Topping — distribution',BREAKDOWN:'Neckline broken',PULLBACK:'Pulling back',LATE:'Mostly given back',RETRACED:'Fully given back'},
+  dump:{RUNNING:'Dump still running',HOLDING:'Sitting near the low',CLIMAX:'Capitulation candle at the low',TOPPING:'Basing',BREAKDOWN:'Base broken upward',PULLBACK:'Bouncing',LATE:'Mostly bounced back',RETRACED:'Fully recovered'}};
+const _sf=x=>typeof x==='number'&&isFinite(x), _r1=x=>Math.round(x*10)/10, _vq=b=>b.q>0?b.q:(b.v||0);
+
+/* ---------------- 1 · tier ---------------- */
+function shieldTier(x){
+  x=x||{}; const cat=x.cat||'crypto', q=+x.q24||0, vr=+x.volRank||0;
+  if(cat!=='crypto') return {k:'TRADFI',name:SH_TIER_NAME.TRADFI,rank:vr,cat};
+  let k=vr>0?(vr<=SH.core?'CORE':vr<=SH.liquid?'LIQUID':vr<=SH.mid?'MID':'THIN'):(q>=1.5e9?'CORE':q>=3e8?'LIQUID':q>=6e7?'MID':'THIN');
+  if(q>0&&q<SH.microQ) k='MICRO';
+  return {k,name:SH_TIER_NAME[k],rank:vr,cat};
+}
+const shieldHuntMul=x=>SH_HUNT_MUL[shieldTier(x).k]||1;
+
+/* ---------------- 1b · the coin's own record (daily candles) ---------------- */
+function coinHistory(days,nowS){
+  const out={known:false,n:0,lines:[]}; if(!days||!days.length) return out;
+  const d=days.filter(b=>b&&b.o>0&&b.c>0&&b.h>=b.l&&(nowS==null||b.t+86400<=nowS+1)), n=d.length; out.n=n;
+  if(n<SH.minDays){ out.reason='only '+n+' finished daily candles'; return out; }
+  const rg=d.map(b=>(b.h-b.l)/b.o), mR=med(rg), thr=Math.max(SH.pumpPct,SH.pumpK*mR), pump=[],dump=[];
+  d.forEach((b,i)=>{ if(b.h/b.o-1>=thr) pump.push(i); if(1-b.l/b.o>=thr) dump.push(i); });
+  const gave=(b,up)=>up?(b.h-b.c)/Math.max(1e-12,b.h-b.o)>=.5:(b.c-b.l)/Math.max(1e-12,b.o-b.l)>=.5, blow=pump.filter(i=>gave(d[i],true)).length;
+  const after=(idx,up)=>{ const r3=[],cont=[]; idx.forEach(i=>{ if(i+3<n) r3.push(d[i+3].c/d[i].c-1); if(i+1<n) cont.push(up?d[i+1].h>d[i].h:d[i+1].l<d[i].l); });
+    return {n:r3.length,rev:r3.filter(x=>up?x<0:x>0).length,med:r3.length?med(r3):null,nc:cont.length,cont:cont.filter(Boolean).length}; };
+  let fb=0,fbFail=0;
+  for(let i=20;i<n-3;i++){ let hh=-Infinity,ll=Infinity; for(let j=i-20;j<i;j++){ if(d[j].h>hh) hh=d[j].h; if(d[j].l<ll) ll=d[j].l; }
+    if(d[i].c>hh){ fb++; if(Math.min(d[i+1].c,d[i+2].c,d[i+3].c)<hh) fbFail++; } else if(d[i].c<ll){ fb++; if(Math.max(d[i+1].c,d[i+2].c,d[i+3].c)>ll) fbFail++; } }
+  const wick=med(d.map(b=>{ const r=b.h-b.l; return r>0?1-Math.abs(b.c-b.o)/r:0; }));
+  const pa=after(pump,true), da=after(dump,false), fr=fb>=6?fbFail/fb:null;
+  let pts=Math.min(18,blow/n*360)+Math.min(8,pump.length/n*80)+(fr!=null?(fr>=.5?6:fr>=.35?3:0):0)+(wick>=.55?4:0);
+  out.known=true; out.thr=thr; out.medRange=mR; out.pumps=pump.length; out.blow=blow; out.dumps=dump.length; out.pumpAfter=pa; out.dumpAfter=da; out.fake={n:fb,fail:fbFail}; out.wick=wick; out.pts=Math.round(pts);
+  const L=out.lines; L.push('Last '+n+' days: '+pump.length+' pump day'+(pump.length===1?'':'s')+' (an intraday run of ≥ '+Math.round(thr*100)+'%)'+(pump.length?', '+blow+' of them given back by the close':''));
+  if(pa.n>=3) L.push('After a pump day the price was lower 3 days later in '+pa.rev+' of '+pa.n+' cases (median '+(pa.med>=0?'+':'')+(pa.med*100).toFixed(0)+'%)'+(pa.nc?'; it ran higher still the next day in '+pa.cont+' of '+pa.nc:''));
+  else if(pump.length) L.push('Only '+pa.n+' pump day'+(pa.n===1?'':'s')+' with 3 days of follow-up — too few to say what usually comes next');
+  if(da.n>=3) L.push('After a dump day it was higher 3 days later in '+da.rev+' of '+da.n);
+  if(fb>=6) L.push('Breakouts of the 20-day range failed within 3 days in '+fbFail+' of '+fb);
+  return out;
+}
+
+/* ---------------- 2 · the leg and its phase ---------------- */
+function agg15(b1,fromT){
+  const out=[]; let cur=null; for(const b of b1||[]){ if(b.t<fromT) continue; const k=Math.floor(b.t/900)*900;
+    if(!cur||cur.t!==k){ cur={t:k,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v||0,q:b.q||0,n:1}; out.push(cur); } else{ if(b.h>cur.h) cur.h=b.h; if(b.l<cur.l) cur.l=b.l; cur.c=b.c; cur.v+=b.v||0; cur.q+=b.q||0; cur.n++; } }
+  return out;
+}
+/* 15-minute candles for the phase: real exchange candles when the coin has them, the newest ones (incl. the forming one) built from the live 1-minute stream; else everything from the 1-minute stream */
+function phaseBars(b1,raw15,nowS){
+  const base=(raw15||[]).filter(b=>b&&b.t+900<=nowS+1);
+  if(base.length>=40) return base.concat(agg15(b1,base[base.length-1].t+900));
+  const all=agg15(b1,0); if(all.length&&all[0].n<15) all.shift(); return all;
+}
+function legPhase(bars,o){
+  o=o||{}; const n=bars?bars.length:0, res={ok:false,phase:'NONE',side:0};
+  if(n<40){ res.reason='needs 40 candles of 15 minutes (have '+n+')'; return res; }
+  const tr=[]; for(let i=Math.max(1,n-96);i<n;i++){ const b=bars[i],p=bars[i-1]; tr.push(Math.max(b.h-b.l,Math.abs(b.h-p.c),Math.abs(b.l-p.c))); }
+  const atr=med(tr); if(!(atr>0)){ res.reason='no volatility'; return res; }
+  const mv=med(bars.slice(-96).map(_vq).filter(x=>x>0))||1, px=bars[n-1].c, floor=SH.legFloor[o.cat||'crypto']||SH.legFloor.crypto; let best=null;
+  for(const S of [1,-1]){
+    const H=i=>S>0?bars[i].h:-bars[i].l, L=i=>S>0?bars[i].l:-bars[i].h;
+    let pk=-1,pv=-Infinity; for(let i=n-1;i>=Math.max(0,n-SH.peakWin);i--) if(H(i)>pv){ pv=H(i); pk=i; } if(pk<4) continue;
+    let bs=-1,bv=Infinity; for(let i=Math.max(0,pk-SH.baseWin);i<=pk-3;i++) if(L(i)<bv){ bv=L(i); bs=i; } if(bs<0) continue;
+    const leg=pv-bv; if(!(leg>=SH.legATR*atr)||!(leg/Math.abs(bv)>=floor)) continue;
+    const c={S,pk,bs,pv,bv,leg,legATR:leg/atr,legPct:leg/Math.abs(bv)}; if(!best||c.legATR>best.legATR) best=c;
+  }
+  res.ok=true; res.atr=atr; if(!best){ res.reason='no fast leg in the last 16 hours'; return res; }
+  const S=best.S, H=i=>S>0?bars[i].h:-bars[i].l, L=i=>S>0?bars[i].l:-bars[i].h, O=i=>S*bars[i].o, C=i=>S*bars[i].c, {pk,bs,pv,leg}=best;
+  const age=n-1-pk, ret=Math.max(0,(pv-S*px)/leg);
+  if(age>SH.staleAge){ res.reason='the last fast leg peaked '+age+' candles ago'; return res; }
+  let cx=null,pkVol=0;
+  for(let i=Math.max(bs+1,pk-2);i<=Math.min(n-1,pk+1);i++){ const rg=H(i)-L(i), vv=_vq(bars[i])/mv; if(vv>pkVol) pkVol=vv; if(!(rg>0)) continue;
+    const uw=(H(i)-Math.max(O(i),C(i)))/rg, cp=(C(i)-L(i))/rg; if(vv>=SH.cxVol&&rg>=1.2*atr&&(uw>=.45||cp<=.4)&&H(i)>=pv-.35*atr&&(!cx||vv>cx.vv)) cx={i,uw,cp,vv,rg:rg/atr}; }
+  const lhs=[]; for(let i=pk+2;i<=n-2;i++){ if(!(H(i)>=H(i-1)&&H(i)>=H(i+1)&&H(i)<=pv-.3*atr)) continue; let lw=Infinity; for(let j=pk+1;j<=i;j++) lw=Math.min(lw,L(j));
+    if(H(i)-lw>=.6*atr&&(!lhs.length||i-lhs[lhs.length-1].i>=2)) lhs.push({i,h:H(i)}); }
+  const lh=lhs.length; let fails=0,lastF=-9; for(let i=pk+2;i<=n-1;i++) if(H(i)>=pv-.35*atr&&C(i)<pv-.15*atr&&i-lastF>=2){ fails++; lastF=i; }
+  const rh=lh?lhs.reduce((a,x)=>x.h>a.h?x:a):null; let nk=Infinity;
+  if(rh){ for(let i=pk+1;i<=rh.i;i++) nk=Math.min(nk,L(i)); } else{ for(let i=Math.max(bs+1,pk-6);i<pk;i++) nk=Math.min(nk,L(i)); }
+  if(!isFinite(nk)) nk=best.bv+.5*leg;
+  let bd=false; for(let i=rh?rh.i+1:pk+1;i<=n-1;i++) if(C(i)<nk-.1*atr){ bd=true; break; }
+  const upV=[]; for(let i=pk+1;i<=n-1;i++) if(C(i)>O(i)) upV.push(_vq(bars[i])/mv);
+  const volFade=upV.length>=2&&pkVol>0&&upV.reduce((a,b)=>a+b,0)/upV.length<=.7*pkVol;
+  let phase;
+  if(ret>=.85) phase='RETRACED'; else if(ret>=.6) phase='LATE'; else if(bd) phase='BREAKDOWN';
+  else if(cx&&(lh>=1||fails>=1||age>=3)) phase='TOPPING'; else if(cx&&age<=2) phase='CLIMAX';
+  else if(lh>=1&&(volFade||fails>=1)&&ret>=.08) phase='TOPPING'; else if(ret<.12&&age<=3) phase='RUNNING'; else if(ret<.3&&(lh===0||ret<.08)) phase='HOLDING'; else phase='PULLBACK';
+  Object.assign(res,{phase,side:S,kind:S>0?'pump':'dump',label:SH_PH[S>0?'pump':'dump'][phase],legPct:best.legPct,legATR:best.legATR,ret,age,hours:age*.25,lh,fails,volFade,bd,
+    climax:cx?{vv:cx.vv,uw:cx.uw,rg:cx.rg}:null,peak:S*pv,base:S*best.bv,neck:S*nk,retest:rh?S*rh.h:null,
+    invFar:S*(pv+.3*atr),invTight:rh?S*(rh.h+.2*atr):null,px});
+  return res;
+}
+const _pc0=x=>Math.round(x*100);
+/* the verdict of a trade (dir) against the phase of the leg */
+function phaseVerdict(ph,dir){
+  if(!ph||!ph.ok||ph.phase==='NONE'||ph.phase==='RETRACED'||!dir) return null;
+  const S=ph.side, against=dir===-S, p=ph.phase, kind=ph.kind, big=(S>0?'+':'−')+_pc0(ph.legPct)+'%', hrs=_r1(ph.hours)+' h', give=_pc0(ph.ret)+'%', sd=dir>0?'long':'short', un=S>0?'high':'low';
+  const V=(k,txt)=>({k,against,txt,phase:p,kind,inv:ph.invFar,invTight:ph.invTight});
+  if(against){
+    if(p==='RUNNING') return V('NO','The '+kind+' ('+big+') is still running — price is within '+give+' of its '+un+' with no rejection yet. A '+sd+' here fights momentum: this is where '+(S>0?'shorts':'longs')+' get squeezed. Wait for a rejection candle, a lower '+(S>0?'high':'low')+' and a neckline break.');
+    if(p==='HOLDING') return V('NO','The '+kind+' ('+big+') is holding near its '+un+' (only '+give+' given back) with no '+(S>0?'lower high':'higher low')+' — strength is intact. Wait for the first '+(S>0?'lower high':'higher low')+' and a neckline break.');
+    if(p==='CLIMAX') return V('WAIT','A high-volume rejection candle (×'+(ph.climax?ph.climax.vv.toFixed(1):'?')+') printed at the '+un+' — exhaustion is visible but not confirmed. The trade starts when price closes '+(S>0?'below':'above')+' that candle.');
+    if(p==='PULLBACK') return V('WAIT','Price has given back '+give+' of the '+kind+' without a '+(S>0?'lower high':'higher low')+' or a broken neckline — a normal pullback and the start of a turn look the same here. Wait for the neckline.');
+    if(p==='TOPPING') return V('EARLY','The '+(S>0?'top':'base')+' is forming ('+[ph.lh?ph.lh+' '+(S>0?'lower high':'higher low')+(ph.lh>1?'s':''):'',ph.fails?ph.fails+' failed retest'+(ph.fails>1?'s':''):'',ph.volFade?'fading volume':'',ph.climax?'a rejection candle':''].filter(Boolean).join(' · ')+') but the neckline has not broken — early: small size, stop beyond the '+(S>0?'high':'low')+'.');
+    if(p==='BREAKDOWN') return V('OK','The neckline broke after the '+(S>0?'top':'base')+' ('+give+' of the '+kind+' given back) — the '+sd+' is in phase. Invalidation: beyond the '+(ph.retest!=null?(S>0?'lower high':'higher low'):un)+'.');
+    if(p==='LATE') return V('LATE',give+' of the '+kind+' is already given back — a '+sd+' now chases the move; bounces are common here (small size).');
+    return null;
+  }
+  if(p==='CLIMAX') return V('CAUTION','A rejection candle just printed at the '+un+' of the '+kind+' — a '+sd+' here buys the exhaustion, not a continuation.');
+  if(p==='TOPPING'||p==='BREAKDOWN') return V('OVER','The '+kind+' ('+big+') is '+(p==='TOPPING'?(S>0?'distributing':'basing'):'broken')+' — a '+sd+' here goes with a move that is already turning.');
+  if(p==='LATE') return V('CAUTION',give+' of the '+kind+' is already given back — a '+sd+' now is a bounce trade, not a continuation.');
+  return null;
+}
+
+/* ---------------- 4 · the market's hours ---------------- */
+function usDst(tSec){
+  const y=new Date(tSec*1000).getUTCFullYear(), nth=(m,k)=>1+((7-new Date(Date.UTC(y,m,1)).getUTCDay())%7)+7*(k-1), t=tSec*1000;
+  return t>=Date.UTC(y,2,nth(2,2),7)&&t<Date.UTC(y,10,nth(10,1),6);
+}
+function sessionState(cat,tSec){
+  if(!cat||cat==='crypto'||!(tSec>0)) return {state:'24H',txt:''};
+  const dst=usDst(tSec)?1:0, et=tSec-(5-dst)*3600, dow=new Date(et*1000).getUTCDay(), h=(et%86400)/3600;     /* US Eastern time; dow 0 = Sunday */
+  const gx=dow===6||(dow===0&&h<18)||(dow===5&&h>=17)?'CLOSED':(dow>=1&&dow<=4&&h>=17&&h<18)?'BREAK':'OPEN';                /* CME Globex: Sunday 18:00 → Friday 17:00 ET, a break 17:00 – 18:00 */
+  const cash=dow>=1&&dow<=5&&h>=9.5&&h<16, ext=dow>=1&&dow<=5&&((h>=4&&h<9.5)||(h>=16&&h<20));
+  const what=cat==='metal'?'gold / silver futures':cat==='energy'?'oil / gas futures':cat==='index'?'index futures':'the US stock market';
+  const closed='The underlying market ('+what+') is closed — this perpetual trades without its real market: thin book, gaps at the reopen, easier to push.', thin='Thin hours — ';
+  if(cat==='equity'){ if(cash) return {state:'OPEN',txt:'US cash session'}; if(ext) return {state:'THIN',txt:thin+'US stocks are in pre- / post-market'}; return {state:'CLOSED',txt:closed}; }
+  if(gx==='CLOSED') return {state:'CLOSED',txt:closed}; if(gx==='BREAK') return {state:'THIN',txt:thin+'the daily 1-hour break of the underlying futures'};
+  if(cat==='index'&&!cash) return {state:'THIN',txt:thin+'index futures outside the US cash session'};
+  return {state:'OPEN',txt:cat==='index'?'US cash session':'futures session open'};
+}
+
+/* ---------------- 3+5 · everything together ---------------- */
+/* x = {cat, volRank, q24, ageDays, fund, nowS, day:[daily candles], b1:[1m candles], raw15:[15m candles], man:{risk,flags}, deriv:{squeeze}} */
+function shieldFor(x){
+  x=x||{}; const tier=shieldTier(x), cat=x.cat||'crypto', sh={v:1,tier,flags:[],cat}; let risk=SH_TIER_RISK[tier.k]; const add=(k,w,txt)=>{ if(w>0){ sh.flags.push({k,w,txt}); risk+=w; } };
+  const nowS=x.nowS; sh.hist=x.day?coinHistory(x.day,nowS):null;
+  if(sh.hist&&sh.hist.known) add('hist',cat==='crypto'?sh.hist.pts:Math.round(sh.hist.pts/2),sh.hist.pts>=6?'the coin has a pump-and-dump record ('+sh.hist.pumps+' pump days, '+sh.hist.blow+' given back by the close)':'');
+  if(x.ageDays!=null&&x.ageDays<7) add('new',14,'listed '+Math.max(0,Math.floor(x.ageDays))+' days ago — new listings are the most manipulated'); else if(x.ageDays!=null&&x.ageDays<30) add('new',8,'listed '+Math.floor(x.ageDays)+' days ago');
+  if(_sf(x.fund)&&Math.abs(x.fund)>=.3) add('fund',10,'funding '+x.fund.toFixed(2)+'% — a crowded side'); else if(_sf(x.fund)&&Math.abs(x.fund)>=.1) add('fund',6,'funding '+x.fund.toFixed(2)+'% — one side is crowded');
+  if(x.man&&x.man.risk>0) add('live',Math.min(30,Math.round(.3*x.man.risk)),'live tells: '+(x.man.flags||[]).map(f=>f.k).join(', '));
+  if(x.deriv&&x.deriv.squeeze) add('squeeze',6,'the move is fuelled by liquidations ('+(x.deriv.squeeze>0?'a short squeeze':'a long flush')+')');
+  sh.session=sessionState(cat,nowS); if(sh.session.state==='CLOSED') add('session',22,sh.session.txt); else if(sh.session.state==='THIN') add('session',10,sh.session.txt);
+  sh.phase=x.b1||x.raw15?legPhase(phaseBars(x.b1,x.raw15,nowS),{cat}):null;
+  if(sh.phase&&sh.phase.ok&&sh.phase.side>0&&sh.phase.legPct>=.3&&/^(RUNNING|HOLDING|CLIMAX)$/.test(sh.phase.phase)) add('para',8,'a parabolic leg (+'+_pc0(sh.phase.legPct)+'%) — squeezes and dumps both live here');
+  sh.risk=Math.min(100,Math.round(risk)); sh.level=SH_LEVELS.find(l=>sh.risk>=l[0])[1];
+  sh.vShort=sh.phase?phaseVerdict(sh.phase,-1):null; sh.vLong=sh.phase?phaseVerdict(sh.phase,1):null;
+  const dir=x.dir; sh.verdict=dir?(dir<0?sh.vShort:sh.vLong):null;
+  let m=SH_MUL[sh.level]; if(sh.verdict&&/^(EARLY|LATE|CAUTION)$/.test(sh.verdict.k)) m*=.8; if(sh.session.state==='CLOSED') m*=.7;
+  sh.mul=Math.max(.3,Math.round(m*20)/20);
+  return sh;
+}
+/* what the shield does to a trade in direction dir.  mode: 'off' | 'tag' | 'guard' (default) | 'strict' */
+function shieldGate(sh,dir,mode){
+  const out={hard:null,soft:[]}; if(!sh||mode==='off'||mode==='tag') return out;
+  const v=dir?(dir<0?sh.vShort:sh.vLong):sh.verdict;
+  if(v){ if(v.against){ if(v.k==='NO') out.hard=v.txt; else if(v.k==='WAIT'){ if(mode==='strict') out.hard=v.txt; else out.soft.push(v.txt); } else if(v.k==='EARLY'||v.k==='LATE') out.soft.push(v.txt); }
+    else{ if(v.k==='OVER') out.hard=v.txt; else if(v.k==='CAUTION') out.soft.push(v.txt); } }
+  if(sh.level==='EXTREME'){ const t='manipulation risk is extreme ('+sh.risk+'/100): '+sh.flags.slice(0,3).map(f=>f.txt).filter(Boolean).join('; '); if(mode==='strict'&&!out.hard) out.hard=t; else out.soft.push(t); }
+  return out;
+}
+/* the stored, compact form of a shield (a signal keeps this) */
+function shieldCompact(sh,dir){
+  if(!sh) return null; const ph=sh.phase&&sh.phase.ok&&sh.phase.phase!=='NONE'?sh.phase:null, v=dir?(dir<0?sh.vShort:sh.vLong):sh.verdict, h=sh.hist&&sh.hist.known?sh.hist:null, cut=(s,n)=>String(s||'').length>n?String(s).slice(0,n-1)+'…':String(s||'');
+  return {risk:sh.risk,level:sh.level,tier:sh.tier.k,mul:sh.mul,ses:sh.session?sh.session.state:'24H',sesTxt:sh.session&&sh.session.state!=='OPEN'&&sh.session.state!=='24H'?cut(sh.session.txt,140):'',
+    phase:ph?{k:ph.phase,kind:ph.kind,leg:_pc0(ph.legPct),ret:_pc0(ph.ret),age:ph.age,label:ph.label}:null,v:v?{k:v.k,against:v.against,txt:cut(v.txt,300)}:null,
+    hist:h?{n:h.n,pumps:h.pumps,blow:h.blow,lines:h.lines.slice(0,3).map(s=>cut(s,170))}:null,flags:sh.flags.slice(0,4).map(f=>({k:f.k,w:f.w,txt:cut(f.txt,120)}))};
+}
+/* Performance buckets: by risk level, and by what the trade did against the phase of the leg (vs = against the leg, with = with it) */
+function shieldLevelBucket(c){ return c&&c.level?c.level:null; }
+function shieldPhaseBucket(c){ if(!c) return null; const v=c.v; return v?(v.against?'against the '+(c.phase&&c.phase.kind||'leg')+' · ':'with the '+(c.phase&&c.phase.kind||'leg')+' · ')+v.k:'no fast leg'; }
+if(typeof module!=='undefined') module.exports={SH,SH_PH,SH_TIER_NAME,SH_HUNT_MUL,shieldTier,shieldHuntMul,coinHistory,agg15,phaseBars,legPhase,phaseVerdict,usDst,sessionState,shieldFor,shieldGate,shieldCompact,shieldLevelBucket,shieldPhaseBucket};
+
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
    SIGNAL REGISTRY · OUTCOME SIMULATION · CALIBRATION · PERFORMANCE (pure, no DOM)
@@ -5895,7 +6224,37 @@ function closeTrade(tr,t,px,why,code){
   tr.costR=tr.costPct/tr.riskPct; tr.fundR=fundPct/tr.riskPct;
   const net=tr.R-tr.costR-tr.fundR; tr.Rgross=tr.R; tr.R=net;
   tr.outcome=tr.hit[0]||net>.05?'WIN':net<-.05?'LOSS':'FLAT';
+  if(code==='STOP_LOSS'&&tr.risk>0) tr.post={t0:t,end:t+postMinutes(tr)*60,fav:0,adv:0,tp1:null,rec:null,done:false,v:null};   // what happens AFTER the stop is followed (see stepPost)
   return tr;
+}
+/* ---------------- after the stop: was the stop wrong, or was it hunted? ----------------
+   A stop that is hit is a loss either way — but the remedy differs.  If price comes back and does what the trade expected, the stop sat where the crowd's stops sit (a hunt) and belongs beyond the liquidity;
+   if price keeps going, the idea was simply wrong and a wider stop would only have lost more.  So after every STOP_LOSS the trade is followed for a while (the hold time of its timeframe, 30 – 180 minutes):
+     HUNT       target 1 was reached after the stop (the trade would have worked)
+     RECLAIM    price closed back through the entry, but target 1 was not reached
+     CONTINUED  price went a further 1R or more against the trade without ever closing back through the entry (the stop was right)
+     CHOP       none of the above
+   Measured on the closed trades of this browser only; nothing is assumed about the market. */
+const POST_ADV_R=1;
+function postMinutes(tr){ return Math.max(30,Math.min(180,tr.maxBars||120)); }
+function stepPost(tr,bar){
+  const p=tr.post; if(!p||p.done||bar.t<=p.t0) return tr;
+  if(p.lastT!=null&&bar.t<=p.lastT) return tr; p.lastT=bar.t;
+  const d=tr.dir, risk=tr.risk;
+  p.adv=Math.max(p.adv,(d>0?tr.sl-bar.l:bar.h-tr.sl)/risk); p.fav=Math.max(p.fav,(d>0?bar.h-tr.entry:tr.entry-bar.l)/risk);
+  if(p.rec==null&&(d>0?bar.c>=tr.entry:bar.c<=tr.entry)) p.rec=bar.t;
+  if(p.tp1==null&&(d>0?bar.h>=tr.tps[0]:bar.l<=tr.tps[0])) p.tp1=bar.t;
+  if(p.tp1!=null||bar.t>=p.end||(p.adv>=POST_ADV_R&&p.rec==null)){ p.done=true; p.v=postVerdict(p); }
+  return tr;
+}
+function postVerdict(p){ return p.tp1!=null?'HUNT':p.rec!=null?'RECLAIM':p.adv>=POST_ADV_R?'CONTINUED':'CHOP'; }
+function postText(p){ return p.v==='HUNT'?'After the stop: price came back and reached target 1 — the stop sat where stops get hunted':p.v==='RECLAIM'?'After the stop: price closed back through the entry, target 1 was not reached':p.v==='CONTINUED'?'After the stop: price kept going against the trade ('+p.adv.toFixed(1)+'R further) — the stop was right, the idea was wrong':'After the stop: price stayed near the stop — no clear verdict'; }
+/* the share of stop-outs that went on to work, with the sample size shown — never a bare percentage */
+function postStats(trades){
+  const T=trades.filter(t=>t.post&&t.post.done), n=T.length, c={HUNT:0,RECLAIM:0,CONTINUED:0,CHOP:0}; T.forEach(t=>{ c[t.post.v]=(c[t.post.v]||0)+1; });
+  const pend=trades.filter(t=>t.post&&!t.post.done).length, ci=wilsonCI(c.HUNT,n), ci2=wilsonCI(c.HUNT+c.RECLAIM,n);
+  return {n,pending:pend,hunt:c.HUNT,reclaim:c.RECLAIM,continued:c.CONTINUED,chop:c.CHOP,huntRate:n?c.HUNT/n:null,huntLo:ci[0],huntHi:ci[1],backRate:n?(c.HUNT+c.RECLAIM)/n:null,backLo:ci2[0],backHi:ci2[1],
+    avgAdv:n?T.reduce((s,t)=>s+t.post.adv,0)/n:null,medAdv:n?T.map(t=>t.post.adv).sort((x,y)=>x-y)[n>>1]:null};
 }
 /* advance one finished 1-minute bar {t,o,h,l,c} */
 function stepTrade(tr,bar){
@@ -5935,6 +6294,7 @@ function simulateTrade(sig,bars,from,opt){
   const tr=newTrade(sig,opt);
   for(let i=from;i<bars.length&&tr.state!=='CLOSED';i++) stepTrade(tr,bars[i]);
   if(tr.state!=='CLOSED'){ tr.openAtEnd=true; }
+  delete tr.post;   // a back-test trade is not followed after its stop (no later candles are fed to it)
   return tr;
 }
 
@@ -6049,7 +6409,7 @@ Registry.prototype.add=function(sig,preset){
   sig.id=sig.id||('S'+(++this.seq)+'-'+sig.sym+'-'+sig.t); const ex=this.byId(sig.id); if(ex) return ex;
   sig.preset=preset||sig.preset; this.lastKey[sig.sym+'|'+sig.dir+'|'+(sig.preset||'')]=sig.t;
   sig.trade=newTrade(sig); const tr=sig.trade; tr.score=sig.score; tr.src=sig.src||'live'; tr.preset=sig.preset; tr.tf=sig.tf||presetTf(sig.preset); tr.peer=sig.mind&&sig.mind.peer?sig.mind.peer.state:null; tr.dom=sig.mind&&sig.mind.peer?sig.mind.peer.dom:null; tr.dir=sig.dir; tr.cond=sig.cond; tr.stage=sig.stage; tr.tier=sig.tier; tr.top=sig.top;
-  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null;
+  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null; tr.parent=sig.parent?sig.parent.state:null; tr.shLvl=sig.shield?sig.shield.level:null; tr.shPh=sig.shield&&typeof shieldPhaseBucket==='function'?shieldPhaseBucket(sig.shield):null; tr.rev=sig.reversal?1:0;
   sig.events=[{t:sig.t,k:'signal',txt:(sig.etype||'Signal')+' generated · '+(sig.dir>0?'LONG':'SHORT')+' · evidence '+Math.round(sig.score)}];
   this.sigs.push(sig);
   /* over the cap: make room from the oldest CLOSED class-B signals first (they are the many), then the oldest closed ones — open signals and the rarer class-A history are kept */
@@ -6067,6 +6427,7 @@ Registry.prototype.onBar=function(sym,bar){
       if(tr.state==='OPEN'&&tr.stop!==wasStop&&was!=='PENDING') push('stop',tr.hit[1]&&tr.trail?'Stop trailed to target 1 ('+pf(tr.stop)+')':'Stop moved to break-even ('+pf(tr.stop)+')');
       if(tr.state==='CLOSED'){ push('closed',(tr.outcome==='MISSED'?'Missed — ':'Closed — ')+tr.exitWhy+(tr.outcome==='MISSED'?'':' · '+sg(tr.R,2)+'R')); closed.push(s); }
       else if(tr.hit.some((h,i)=>h&&!wasHit[i])) s.event={k:'tp',t:bar.t}; } });
+  this.sigs.forEach(s=>{ if(s.sym===sym&&s.trade.state==='CLOSED'&&s.trade.post&&!s.trade.post.done){ const p=s.trade.post, was=p.v; stepPost(s.trade,bar); if(p.done&&!was){ const ev=s.events||(s.events=[]); if(ev.length<26) ev.push({t:bar.t,k:'after',txt:postText(p)}); } } });
   this.alerts.forEach(a=>{ if(a.sym===sym&&!a.done) stepAlert(a,bar); }); return closed;
 };
 Registry.prototype.addAlert=function(a){ const al=newAlert(a); al.id=al.id||('A'+(++this.seq)); this.alerts.push(al); if(this.alerts.length>2500) this.alerts.splice(0,this.alerts.length-2500); return al; };
@@ -6075,7 +6436,7 @@ Registry.prototype.trades=function(src){ return this.sigs.map(s=>s.trade).filter
 Registry.prototype.dump=function(){ return JSON.stringify({seq:this.seq,sigs:this.sigs,alerts:this.alerts,lastKey:this.lastKey}); };
 Registry.prototype.load=function(txt){ try{ const o=JSON.parse(txt); this.seq=o.seq||0; this.sigs=o.sigs||[]; this.alerts=o.alerts||[]; this.lastKey=o.lastKey||{}; return true; }catch(e){ return false; } };
 
-if(typeof module!=='undefined') module.exports={kellyFraction,TRK,costFor,isOos,foldPerf,chrono,newTrade,stepTrade,simulateTrade,newAlert,stepAlert,alertThreshold,alertHit,perf,groupPerf,alertStats,calibration,confidenceFor,calBucket,calLabel,paperAccount,monteCarlo,Registry,maxDrawdownR,CAL_EDGES};
+if(typeof module!=='undefined') module.exports={postStats,postVerdict,stepPost,postText,postMinutes,kellyFraction,TRK,costFor,isOos,foldPerf,chrono,newTrade,stepTrade,simulateTrade,newAlert,stepAlert,alertThreshold,alertHit,perf,groupPerf,alertStats,calibration,confidenceFor,calBucket,calLabel,paperAccount,monteCarlo,Registry,maxDrawdownR,CAL_EDGES};
 
 /* ===== src/backend/mi_audit.js ===== */
 'use strict';
@@ -6094,7 +6455,9 @@ if(typeof module!=='undefined') module.exports={kellyFraction,TRK,costFor,isOos,
 const AUDIT={open:[],done:[],openCap:160,doneCap:600,seq:0,minN:20,edge:.15,added:0,deduped:0,dropped:0};
 const AUDIT_GROUPS={
   htf:'Higher-timeframe structure opposed', late:'Late long on a pumped coin', tier:'Conviction below the preset', prec:'Precision mode (second confirmation)', lead:'BTC moving against the trade',
-  micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum'
+  micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum',
+  struct:'Structure above the timeframe opposed (structure first)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
+  cost:'Stop too close — costs eat the risk'
 };
 /* sig: a signal-shaped object with a plan, or a function that builds one (called only when the shadow will really be recorded) */
 function auditAdd(sig,rec,dir,tf,grp,why){
@@ -6724,7 +7087,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:true,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -6769,7 +7132,7 @@ function slimSig(s){ if(s.trade&&s.trade.state==='CLOSED'){ const c=Object.assig
 /* ---------------- evaluation pipeline ---------------- */
 function btcRet(n){ const b=MK.syms.get('BTCUSDT'); if(!b||b.bars.length<n+2) return undefined; const A=b.bars; return (A[A.length-1].c/A[A.length-1-n].c-1)*100; }
 /* btcBars: the BTC 1-minute buffer, used for the SMT-divergence and relative-value engines (never for the coin's own bars) */
-function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
+function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,cat:rec.cat||'crypto',volRank:rec.volRank||0,hunt:SET.hunt!==false,q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
 /* engine-led mode: is there an engine setup strong enough to be worth running the gates on? */
 function engineReady(ev,dir,P){ const e=ev&&ev.deep&&ev.deep.eng?(dir>0?ev.deep.eng.up:ev.deep.eng.dn):null; return !!(e&&e.top&&e.top.strength>=(P.engMin||.6)); }
 /* RADAR of engine setups: an engine reports a setup on one timeframe right now, but no signal exists yet. For each one: what is it still waiting for?
@@ -6903,6 +7266,17 @@ function m1Exceptional(sig){
   return {ok:!miss.length,miss};
 }
 function m1Note(sig){ sig.ss=SET.m1Mode!=='all'; if(sig.ss) sig.gates.push({ok:true,txt:'SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned'+(sig.uq?', quality '+sig.uq.score:'')+', no order-book or liquidity warning'}); sig.m1Elite=sig.ss; }
+/* a confirmation found short AFTER the class was set (shield warnings, a partly-against structure, a proven reversal): the signal becomes class B — said out loud on the card, grade capped at B, size reduced — exactly as the earlier class-B path does */
+function toClassB(sig,id,msgs){
+  msgs=(msgs||[]).filter(Boolean); if(!msgs.length) return;
+  if(sig.cls!=='B'){ sig.cls='B'; DIAG.tfIssuedB=(DIAG.tfIssuedB||0)+1; tfWhyBox(id).issuedB=(tfWhyBox(id).issuedB||0)+1; if(sig.grade==='S'||sig.grade==='A') sig.grade='B'; if(sig.uq) sig.sizeMul=Math.max(.2,Math.round(Math.min(sig.sizeMul||1,uqSizeMul(sig.uq,'B')*(sig.shield&&SET.shield!=='tag'?sig.shield.mul:1))*20)/20); }
+  if(!Array.isArray(sig.missing)) sig.missing=[]; msgs.forEach(m=>{ sig.missing.push(m); sig.gates.push({ok:false,hard:false,txt:'Not confirmed: '+m}); });
+}
+/* the manipulation shield of one coin in one direction (mi_manip.js): its tier, own daily record, the phase of its fast leg, the market's hours.  Needs nothing the pipeline has not already loaded; absent data is simply absent. */
+function shieldOf(rec,dir){
+  const raw=rec.htfRaw||{}, d1=raw['1d']&&raw['1d'].bars, r15=raw['15m']&&raw['15m'].bars, mx=rec.venue==='F'&&MK.deep.get(rec.sym)?buildExtra(rec,rec.ev):null;
+  return shieldFor({cat:rec.cat||'crypto',q24:rec.q24||0,volRank:rec.volRank||0,day:d1||null,ageDays:rec.ageDays,fund:rec.fund,man:rec.ev&&rec.ev.man,deriv:mx&&mx.deriv,nowS:nowSec(),b1:rec.bars,raw15:r15||null,dir});
+}
 function tryConfirmTf(rec,dir,id,sc,again){
   const bars=rec.bars, L=bars.length-1; if(!sc||!sc.ok||!L||!rec.tfT||rec.tfT[id]!==sc.t) return;
   const pk=TFSIG.key[id], P=PRESETS[pk], ctx=ctxFor(rec), t=bars[L].t+60, px=bars[L].c, h=rec.htf&&rec.htf.ok?rec.htf:null;
@@ -6965,6 +7339,27 @@ function tryConfirmTf(rec,dir,id,sc,again){
   /* the setup story (mi_story.js): is the case complete — raid, shift, array, higher timeframes, flow, targets, timing?  A ranking; with SET.storyMin > 0 an incomplete story is kept out (and followed as a shadow in the audit) */
   { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
     if(SET.storyMin>0&&sig.story&&sig.story.score!=null&&sig.story.score<SET.storyMin){ DIAG.storyLow=(DIAG.storyLow||0)+1; tfWhy(id,'the setup story is incomplete'); held('story','story '+sig.story.score+' ('+sig.story.tier+')',sig); suppress(rec,dir,fake,id+' setup: '+sig.story.tier.toLowerCase()+' ('+sig.story.score+'/100)'+(sig.story.missing.length?' — missing: '+sig.story.missing.join(', '):'')+' — below your minimum of '+SET.storyMin); return; } }
+  /* THE MANIPULATION SHIELD (mi_manip.js): who this coin is (tier, own pump record), where its fast leg stands (running / climax / topping / broken), the market's hours.  'tag' only writes it on the signal; 'guard' (default) also holds
+     the trades that fight a running pump or buy into a distribution (audit group "shield") and turns the milder warnings into class-B notes; 'strict' holds more.  The size multiplier applies in every mode but 'tag'. */
+  { const sm=SET.shield||'guard'; let sh=null; if(sm!=='off'){ try{ sh=shieldOf(rec,dir); if(sh){ sig.shield=shieldCompact(sh,dir); if(sm!=='tag') sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*sh.mul*20)/20); } }catch(e){ ERR++; MK.lastErr=e; sh=null; } }
+    const gt=sh?shieldGate(sh,dir,sm):null;
+    if(gt&&gt.hard){ DIAG.shieldBlock=(DIAG.shieldBlock||0)+1; tfWhy(id,'manipulation shield: '+gt.hard); held('shield',gt.hard,sig); suppress(rec,dir,fake,id+' — manipulation shield: '+gt.hard); return; }
+    if(gt&&gt.soft.length){ DIAG.shieldSoft=(DIAG.shieldSoft||0)+1; toClassB(sig,id,gt.soft.slice(0,2)); } }
+  /* STRUCTURE FIRST (mi_struct.js): a trade follows the structure of the timeframes ABOVE its own.  Against it the signal is not issued (audit group "struct") — except a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the
+     parent's range / in a supporting zone), which is issued as class B at half size.  'strict' also holds the "partly against" ones and allows no exception.  Independent of the signal-flow setting. */
+  { const sm=SET.structure||'first'; let pc=null; if(sm!=='off'){ try{ pc=parentCheck(h,dir,id,{story:sig.story,shieldLevel:sig.shield&&sig.shield.level}); sig.parent=parentCompact(pc); }catch(e){ ERR++; MK.lastErr=e; pc=null; } }
+    if(pc){ DIAG.structSeen=(DIAG.structSeen||0)+1;
+      if(pc.conflict||(pc.partly&&sm==='strict')){
+        if(pc.conflict&&sm!=='strict'&&pc.exception&&pc.exception.ok){ DIAG.structRev=(DIAG.structRev||0)+1; sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*.5*20)/20); sig.reversal=true; toClassB(sig,id,['a reversal against the structure above — '+pc.exception.txt]); }
+        else{ DIAG.structBlock=(DIAG.structBlock||0)+1; tfWhy(id,'the structure of the timeframes above opposes the trade'); held('struct',pc.txt,sig); suppress(rec,dir,fake,id+' setup against the structure above — '+pc.txt+(pc.exception&&!pc.exception.ok?' ('+pc.exception.txt+')':'')); return; } }
+      else if(pc.partly){ DIAG.structPartly=(DIAG.structPartly||0)+1; toClassB(sig,id,['the structure above is partly against it — '+pc.txt]); }
+      else if(pc.state==='WITH') sig.gates.push({ok:true,txt:'Structure above agrees: '+pc.txt}); } }
+  /* COST VIABILITY: a round trip costs a fixed share of the price (fees + slippage by liquidity tier, the assumed table of the tracker).  When the stop is so close that this cost is more than SET.maxCostR of one R, the trade starts with that much of its risk already spent —
+     a tight scalp stop is both inside the noise and eaten by costs.  Not issued (audit group "cost"); the cost in R is written on every signal.  Off = 0. */
+  { const mc=SET.maxCostR==null?.35:SET.maxCostR, px0=sig.px||(sig.plan&&sig.plan.entry&&sig.plan.entry.mid)||null;
+    if(sig.plan&&sig.plan.sl!=null&&px0>0){ const rk=Math.abs(px0-sig.plan.sl)/px0*100, cr=rk>0?costFor(sig.tier)/rk:Infinity; sig.costR=isFinite(cr)?Math.round(cr*100)/100:null;
+      if(mc>0&&cr>mc){ DIAG.costBlock=(DIAG.costBlock||0)+1; const why='the stop is only '+rk.toFixed(2)+'% away and a round trip costs about '+costFor(sig.tier).toFixed(2)+'% — '+Math.round(cr*100)+'% of the risk is gone before the trade starts';
+        tfWhy(id,'cost: '+why); held('cost',why,sig); suppress(rec,dir,fake,id+' — '+why); return; } } }
   if(id==='1m'){ const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; tfWhy(id,'1-minute setup is not SS-grade: '+x.miss[0]); held('m1',x.miss[0],sig); return; } m1Note(sig); }
   if(sig.uq&&SET.minQ>0&&sig.uq.score<SET.minQ){ DIAG.uqLow=(DIAG.uqLow||0)+1; tfWhy(id,'unified quality below the minimum'); held('floor','quality '+sig.uq.score,sig); suppress(rec,dir,fake,id+' setup: quality '+sig.uq.score+' ('+sig.uq.tier+') is below your minimum of '+SET.minQ); return; }
   DIAG.tfIssued++; tfWhyBox(id).issued++; emitSignal(sig,rec);
@@ -7376,11 +7771,16 @@ const dhm=t=>{ const d=new Date(t*1000); return d.toLocaleDateString([], {month:
 const ago=sec=>{ sec=Math.max(0,sec|0); return sec<90?sec+'s':sec<5400?Math.round(sec/60)+'m':(sec/3600).toFixed(1)+'h'; };
 
 /* ---------------- persistence ---------------- */
+/* Saving the history.  When the browser's storage is full the history is shortened step by step — the newest closed signals are kept, every still-open signal is always kept — instead of jumping to a tiny history; the held-back audit and the list of kept-out setups go first, the signals last. */
+const SAVE={kept:0,step:0,fail:0};
+const SAVE_STEPS=[[0,true],[900,true],[500,true],[300,false],[150,false]];
 function save(){
-  try{ const sigs=REG.sigs; const keep=REG.sigs; REG.sigs=keep.map(slimSig); const txt=REG.dump(); REG.sigs=keep;
-    localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:SUPP.slice(0,100),audit:auditDump(),ui:{dir:UI.dir,sens:SET.sens}}));
-  }catch(e){ /* storage full or blocked: the signals stay in memory; try again with a smaller history */
-    try{ const keep=REG.sigs; REG.sigs=keep.slice(-150).map(slimSig); const txt=REG.dump(); REG.sigs=keep; localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:[],ui:{}})); }catch(e2){} }
+  const keep=REG.sigs, closed=keep.filter(s=>s.trade&&s.trade.state==='CLOSED');
+  for(const [n,extra] of SAVE_STEPS){
+    try{ const kept=n&&closed.length>n?new Set(closed.slice(-n)):null; REG.sigs=(kept?keep.filter(s=>!(s.trade&&s.trade.state==='CLOSED')||kept.has(s)):keep).map(slimSig); const txt=REG.dump(); REG.sigs=keep;
+      localStorage.setItem(LS_KEY,JSON.stringify({set:SET,reg:txt,supp:extra?SUPP.slice(0,100):[],audit:extra?auditDump():null,ui:{dir:UI.dir,sens:SET.sens}})); SAVE.kept=n?Math.min(n,closed.length):closed.length; SAVE.step=SAVE_STEPS.findIndex(x=>x[0]===n); return true;
+    }catch(e){ REG.sigs=keep; SAVE.fail=(SAVE.fail||0)+1; } }
+  return false;                                                   /* storage blocked: everything stays in memory */
 }
 function saveBT(){ try{ localStorage.setItem(LS_BT,JSON.stringify(BT)); }catch(e){} }
 function loadAll(){
@@ -7520,12 +7920,24 @@ function gainersFilter(){
     if(UI.gst==='act'&&!cl.length) return; rows.push({x,cl,score:cl.length?cl[0].score:-1}); });
   rows.sort((a,b)=>b.score-a.score||(b.x.chg24-a.x.chg24)); return {G,rows};
 }
+/* GAINERS · the shield's read of a pumped (or dumped) coin: where its fast leg stands and what a SHORT / a LONG would be fighting right now (mi_manip.js).  Cached per coin and last candle. */
+const SH_CACHE={};
+function gainShield(sym){
+  const r=MK.syms.get(sym); if(!r||!r.bars||r.bars.length<150||(SET.shield||'guard')==='off') return null;
+  const lt=r.bars[r.bars.length-1].t, c=SH_CACHE[sym]; if(c&&c.t===lt) return c.sh;
+  let sh=null; try{ sh=shieldOf(r,0); }catch(e){ sh=null; } SH_CACHE[sym]={t:lt,sh}; return sh;
+}
+function gainShieldHtml(x){
+  const sh=gainShield(x.sym); if(!sh||!sh.phase||!sh.phase.ok||sh.phase.phase==='NONE'||sh.phase.phase==='RETRACED') return '';
+  const p=sh.phase, row=(lab,v)=>v?'<div class="gz"><b>'+lab+' · '+esc(v.k)+'</b> <span class="mut">'+esc(v.txt)+'</span></div>':'';
+  return '<div class="gwhy"><b>Pump / dump shield · '+esc(p.label||p.phase)+'</b> — '+esc(p.kind)+' '+Math.round(p.legPct*100)+'%, '+Math.round(p.ret*100)+'% given back · '+esc(sh.tier.k)+' · manipulation risk '+sh.risk+'/100</div>'+row('SHORT',sh.vShort)+row('LONG',sh.vLong);
+}
 function gainersCard(x,cl){
   const nm=esc(x.name||x.sym), tag=x.tier===1?'<span class="gtag">GAINER #'+x.gainRank+'</span>':x.tier===2?'<span class="gtag vol">TOP VOLUME #'+x.volRank+'</span>':'', ven=x.venue==='B'?' · Bybit':x.venue==='S'?' · spot':'';
   const head='<div class="gh"><b>'+nm+'</b>'+tag+'<span class="up mono" style="font-weight:700">'+pc(x.chg24,1)+'</span><span class="px">'+pf(x.px)+ven+'</span>';
   if(!cl){
     const n=x.board?x.board.n:0, why=!x.hydrated?'waiting for candle history':!x.scanned?'not on the timeframe scan list (outside the most-liquid set)':n?'read on '+n+' timeframe'+(n===1?'':'s')+' — no unabsorbed lone-candle zone':'waiting for the first timeframe read';
-    return '<div class="gcard wait" data-sym="'+esc(x.sym)+'">'+head+'</div><div class="gwhy">'+esc(why)+'</div></div>';
+    return '<div class="gcard wait" data-sym="'+esc(x.sym)+'">'+head+'</div><div class="gwhy">'+esc(why)+'</div>'+gainShieldHtml(x)+'</div>';
   }
   const c=cl, sd=c.up, lone=x.lone||{}, B=x.board;
   const tf=LONE_TFS.map(k=>{ const st=c.best[k]; const read=!!lone[k]; return '<span class="'+(st==='UNTOUCHED'?'u':st==='PARTIAL'?'p':'n')+'" title="'+esc(st?(st==='UNTOUCHED'?'untouched zone':'partially mitigated zone'):read?'read — no zone here':'no data yet')+'">'+k+(st?'':read?'':'·')+'</span>'; }).join('');
@@ -7537,7 +7949,7 @@ function gainersCard(x,cl){
     '<div class="gz"><b>'+(sd?'↓':'↑')+' zone '+zone+'</b> · '+c.dist.toFixed(2)+'% away ('+c.away+' ATR) · '+esc(c.status.toLowerCase())+' · higher-timeframe trend '+esc(B.biasTxt)+'<br>'+parts+'</div>'+
     '<div class="gtf">'+tf+'</div>'+
     '<div class="gwhy"><b>Why it matters</b> '+esc(c.read)+' '+esc(c.then)+'</div>'+
-    '<details data-k="g-'+esc(x.sym)+'"><summary>TIMEFRAME BY TIMEFRAME'+(cons?' · CONSUMED ZONES':'')+'</summary><div>'+c.lines.map(l=>'<div>'+esc(l)+'</div>').join('')+cons+'</div></details></div>';
+    gainShieldHtml(x)+'<details data-k="g-'+esc(x.sym)+'"><summary>TIMEFRAME BY TIMEFRAME'+(cons?' · CONSUMED ZONES':'')+'</summary><div>'+c.lines.map(l=>'<div>'+esc(l)+'</div>').join('')+cons+'</div></details></div>';
 }
 function renderGainers(){
   const el=$('gainList'); if(!el) return; const {G,rows}=gainersFilter(), st=G.stats;
@@ -7587,9 +7999,12 @@ function sigList(){
 const EV_CLS={signal:'entry',entry:'entry',tp1:'tp1',tp2:'tp2',tp3:'tp3',stop:'stop',closed:'closed',reassess:'reassess',suppressed:'suppressed'};
 /* one chip per timeframe with the number of open signals on it; tapping a chip filters the cards (same as the timeframe filter) */
 /* one chip per market class (crypto · gold / silver / metals · oil / gas · stocks / ETFs · indices): the TradFi perpetuals sit in the same feed, one tap filters them */
+/* one malformed signal (an old saved record, a missing field) must never blank the whole feed: it is shown as a plain line and counted */
+function safeCard(s){ try{ return sigCard(s); }catch(e){ ERR++; MK.lastErr=e; return '<div class="signal-card compact" data-id="'+esc(s&&s.id||'')+'"><div class="cc-top"><span class="nm">'+esc(s&&s.sym||'?')+'</span><span class="badge">'+((s&&s.dir)>0?'LONG':'SHORT')+'</span></div><div class="cc-ev">This signal could not be displayed (damaged record). It is kept in the history.</div></div>'; } }
 function renderCatChips(all){
   const el=$('catChips'); if(!el) return; const cnt={}, have={}; all.forEach(s=>{ if(s.src==='test') return; const k=sigCat(s); cnt[k]=(cnt[k]||0)+1; }); MK.syms.forEach(r=>{ if(r.cat&&r.cat!=='crypto'&&!r.stale) have[r.cat]=(have[r.cat]||0)+1; });
   const tot=all.filter(s=>s.src!=='test').length, ids=CAT_ORDER.slice().reverse().filter(k=>k==='crypto'||cnt[k]||have[k]||UI.fcat===k);
+  if(ids.length<=1&&!UI.fcat){ el.innerHTML=''; el.style.display='none'; return; } el.style.display='';                  /* crypto only: nothing to choose between, no row */
   el.innerHTML='<button class="chipbtn'+(!UI.fcat?' on':'')+(tot?' has':'')+'" data-cat="">All markets <b>'+tot+'</b></button>'+ids.map(k=>'<button class="chipbtn'+(UI.fcat===k?' on':'')+(cnt[k]?' has':'')+'" data-cat="'+k+'" title="'+CAT_NAME[k]+(k==='crypto'?'':' — '+(have[k]||0)+' market'+((have[k]||0)===1?'':'s')+' live now')+'">'+CAT_NAME[k]+' <b>'+(cnt[k]||0)+'</b></button>').join('');
   el.querySelectorAll('.chipbtn').forEach(b=>{ b.onclick=()=>{ UI.fcat=b.dataset.cat; renderSignals(); }; });
 }
@@ -7616,7 +8031,7 @@ function renderSignals(){
   renderCatChips(all); renderTfChips(all);
   const fm=UI.ftf?engineRadar(500).filter(x=>x.tf===UI.ftf).length:0;
   const cap=UI.cardMax||60, shown=act.slice(0,cap);
-  setHTML('sigActive',act.length?shown.map(sigCard).join('')+(act.length>cap?'<button class="btn" id="moreCards" style="grid-column:1/-1">Show '+Math.min(60,act.length-cap)+' more ('+(act.length-cap)+' not shown — newest first)</button>':''):'<div class="empty-radar" style="grid-column:1/-1">'+(all.length?'No active signal matches the filters.':'No active signals.')+(UI.ftf&&UI.ftf!=='1m'?'<br><span class="mut" style="font-size:12px">'+(SET.tfs.indexOf(UI.ftf)<0?UI.ftf+' scanning is switched off in Settings.':fm+' '+UI.ftf+' setup'+(fm===1?' is':'s are')+' forming on the Radar tab — a signal appears only after every gate passes.')+'</span>':'')+'</div>');
+  setHTML('sigActive',act.length?shown.map(safeCard).join('')+(act.length>cap?'<button class="btn" id="moreCards" style="grid-column:1/-1">Show '+Math.min(60,act.length-cap)+' more ('+(act.length-cap)+' not shown — newest first)</button>':''):'<div class="empty-radar" style="grid-column:1/-1">'+(all.length?'No active signal matches the filters.':'No active signals.')+(UI.ftf&&UI.ftf!=='1m'?'<br><span class="mut" style="font-size:12px">'+(SET.tfs.indexOf(UI.ftf)<0?UI.ftf+' scanning is switched off in Settings.':fm+' '+UI.ftf+' setup'+(fm===1?' is':'s are')+' forming on the Radar tab — a signal appears only after every gate passes.')+'</span>':'')+'</div>');
   UI.cardChk={shown:$$('#sigActive .signal-card').length,expected:Math.min(cap,act.length)}; { const mb=$('moreCards'); if(mb) mb.onclick=()=>{ UI.cardMax=cap+60; renderSignals(); }; }
   /* feed */
   const items=feedItems(40), bad=!fa.ok;
@@ -7687,6 +8102,21 @@ function microRow(s){
   return '<div class="basis micro" title="a fresh order-book snapshot, the recent trades and positioning of this coin were compared with the trade just before the signal"><span>LIVE FLOW</span>'+(ok?'<b>'+esc(m.checked.join(' · '))+' checked</b>'+(m.parts.length?'<em>'+esc(m.parts.filter(p=>p.k!=='wall').slice(0,2).map(p=>p.txt).join(' · '))+'</em>':''):'<em>order book and trade tape were not available for this coin — not checked</em>')+(m.soft&&m.soft.length?'<i class="neg">⚠ '+esc(m.soft[0])+'</i>':'')+'</div>';
 }
 /* the liquidity ledger of the signal's timeframe (mi_liq.js): what the pools say about THIS trade — the raid, the draw, a pool behind the entry, a stop sitting on a pool */
+/* STRUCTURE ABOVE: what the bigger timeframes show (▲ up · ▼ down · – none · ⚑ price sits at an opposing zone) and whether the trade goes with it */
+function structRow(s){
+  const p=s.parent; if(!p||p.state==='UNKNOWN') return '';
+  const cls=p.state==='WITH'?'pos':p.state==='MIXED'?'':'neg', lab={WITH:'goes with the structure above',PARTLY:'partly against the structure above',MIXED:'structure above is mixed',AGAINST:'against the structure above'}[p.state]||p.state;
+  const row=(p.rows||[]).map(r=>esc(r.id)+' '+(r.v==null?'n/a':r.v>0?'▲':r.v<0?'▼':'–')+(r.obst?'⚑':'')).join(' · ');
+  return '<div class="basis liq" title="'+esc(p.txt||'')+'"><span>STRUCTURE</span><b>'+esc(row)+'</b>'+(cls==='neg'?'<i class="neg">':'<em>')+esc(lab)+(cls==='neg'?'</i>':'</em>')+(s.reversal?'<i class="neg">reversal with proof — half size</i>':'')+'</div>';
+}
+/* THE MANIPULATION SHIELD: coin tier and risk level, the phase of its fast leg, and the verdict for this direction */
+function shieldRow(s){
+  const h=s.shield; if(!h) return '';
+  const lv={LOW:'low',ELEVATED:'elevated',HIGH:'high',EXTREME:'extreme'}[h.level]||h.level, bad=h.level==='HIGH'||h.level==='EXTREME';
+  const ph=h.phase?'<em>'+esc(h.phase.label||h.phase.k)+' · '+esc(h.phase.kind)+' '+h.phase.leg+'%, '+h.phase.ret+'% given back</em>':'', v=h.v?'<i'+(h.v.k==='OK'?'':' class="neg"')+'>'+esc(h.v.txt)+'</i>':'';
+  const ses=h.sesTxt?'<i class="neg">'+esc(h.sesTxt)+'</i>':'', his=h.hist&&h.hist.lines&&h.hist.lines.length?'<em>'+esc(h.hist.lines[0])+'</em>':'';
+  return '<div class="basis liq" title="'+esc((h.flags||[]).map(f=>f.txt).join(' · '))+'"><span>SHIELD</span><b>'+esc(h.tier)+' · risk '+lv+' ('+h.risk+')'+(h.mul<1?' · size ×'+h.mul:'')+'</b>'+(bad?'':'')+ph+v+ses+his+'</div>';
+}
 function liqRow(s){
   const l=s.liq; if(!l||!l.parts||!l.parts.length) return '';
   const pos=l.parts.filter(p=>p.p>0).slice(0,2).map(p=>p.txt), neg=l.parts.filter(p=>p.p<0).slice(0,2).map(p=>p.txt), rest=l.parts.filter(p=>!(p.p>0)&&!(p.p<0)).slice(0,1).map(p=>p.txt);
@@ -7716,7 +8146,7 @@ function storyRow(s){
 function sigCard(s){
   const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, t=s.trade, test=s.src==='test', px=r.last||s.px, lr=liveR(s,r), b=cardBrief(s);
   const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'');
-  const Rv=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null;
+  const Rv0=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null, Rv=Rv0!=null&&isFinite(Rv0)?Rv0:null;
   const st=t.state==='PENDING'?'waiting for the next candle open':t.state==='OPEN'?'open'+(t.hit[0]?' · TP1 reached':'')+(t.hit[1]?' · TP2 reached':''):String(t.outcome||'closed').toLowerCase();
   const badges=test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
     (sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+
@@ -7740,7 +8170,7 @@ function sigFull(s){
   const ev=s.events||[];
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(s.regime&&s.regime!=='UNKNOWN'?'<span class="badge regime">'+esc(s.regime.replace('_',' '))+'</span>':'')+(s.sess?'<span class="badge regime">'+esc(s.sess)+'</span>':'')+'<span class="badge htf-'+esc(s.htfTag||'UNKNOWN')+'">HTF '+esc(s.htfTag||'UNKNOWN')+'</span>'+(s.tier?'<span class="badge tier-C">'+esc(tierTxt(s.tier))+' liquidity</span>':'')+'</div>'+
-    (test?'':basisRow(s)+storyRow(s)+qualityRow(s)+liqRow(s)+microRow(s))+
+    (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+liqRow(s)+microRow(s))+
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
@@ -7822,6 +8252,10 @@ function renderSettings(){
     '<label class="note">Account size (USD) — position sizing &amp; paper account</label><input class="ctl" type="number" min="100" step="100" data-set="acct" value="'+SET.acct+'">'+
     '<label class="note">Risk per trade</label>'+o('riskPct',[[.25,'0.25% of account'],[.5,'0.5% of account'],[1,'1% of account'],[2,'2% of account']])+
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
+    '<label class="note">Structure first — a trade must follow the structure of the timeframes ABOVE the one it is taken on (a 15m signal looks at the 1h and 4h, a 5m signal at the 15m, 1h and 4h …). Against it the signal is not issued; only a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the bigger range) is issued, as class B at half size. Every kept-out setup is followed in the Performance audit, so you can see whether the rule pays</label>'+o('structure',[['first','On — against the structure above = not issued (default)'],['strict','Strict — also drop “partly against”, no reversal exception'],['off','Off — the old behaviour (a note only)']])+
+    '<label class="note">Manipulation shield — who the coin is (volume rank, its own pump / dump record), where its fast leg stands (running, climax, topping, broken) and the market\'s hours. It never promises a win: it keeps you out of the worst spots (a short into a running pump, a long into a distribution) and reduces the size on risky coins</label>'+o('shield',[['guard','Guard — hold fighting-the-pump trades, warn on the rest, reduce size (default)'],['strict','Strict — also hold “wait for confirmation” and extreme-risk coins'],['tag','Tag only — write it on the signal, change nothing'],['off','Off']])+
+    '<label class="note">Stop-hunt-safe stops — when a clear pool of stops sits just beyond the planned stop, the stop is placed beyond that pool (deeper on thin coins). The risk is sized from the final stop, so the position gets smaller, not the loss bigger</label>'+o('hunt',[['true','On (default)'],['false','Off — the stop stays where the engine put it']])+
+    '<label class="note">Cost check — a round trip costs a share of the price (assumed fees + slippage by liquidity tier). When the stop is so close that this is more than the chosen share of one R, the trade starts with its risk already spent and is not issued (kept-out setups are followed in the audit)</label>'+o('maxCostR',[[.35,'On — hold when costs are over 35% of the risk (default)'],[.25,'Stricter — over 25%'],[.5,'Looser — over 50%'],[0,'Off']])+
     '<label class="note">Minimum quality score — every setup gets a 0–100 rank from agreement of independent schools, conflicts, higher timeframes, unabsorbed zones, risk and timing (a rank, not a probability). Setups below it are not issued and are listed under “not issued”</label>'+o('minQ',[[0,'Off — every setup that passes the gates (default)'],[40,'40 — drop only the weakest'],[55,'55 — Strong and Prime only'],[70,'70 — Prime only, very few signals']])+
     '<label class="note">Minimum setup story — every signal is checked for the seven links of an institutional setup (liquidity raid, structure shift, entry array, higher timeframes, order flow, targets, timing). Below the minimum a setup is not issued (it is listed under “not issued” and followed as a shadow trade in the Performance audit). A ranking, not a probability: leave it Off until the audit shows the gate pays</label>'+o('storyMin',[[0,'Off — every setup that passes the gates (default)'],[45,'45 — drop only the thin stories'],[62,'62 — Solid story or better (fewer, cleaner signals)'],[80,'80 — Complete story only (very few)']])+
     '<label class="note">Patrol of the other markets — markets below the scanned set are read on the 3m and 5m candles in a rotating window (no extra downloads; the full round takes a few minutes)</label>'+o('tfRot',[[25,'On — 25 markets every 30 seconds (default)'],[50,'On — 50 markets every 30 seconds (faster round, more CPU)'],[0,'Off — only the scanned set']])+
@@ -8055,6 +8489,21 @@ function mcBlock(T,label){
   const rs=T.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED').map(t=>t.R), mc=monteCarlo(rs,SET.riskPct,1000);
   return mc?'<div class="grid g4"><div class="metric"><label>Monte-Carlo p5 / p50 / p95</label><b style="font-size:15px">'+pc(mc.p05,1)+' / '+pc(mc.p50,1)+' / '+pc(mc.p95,1)+'</b><small>'+mc.runs+' reshuffles of '+mc.n+' trades at '+SET.riskPct+'% risk</small></div><div class="metric"><label>Bad-luck drawdown (p95)</label><b class="dn">'+mc.ddP95.toFixed(1)+'%</b></div><div class="metric"><label>Chance of ending negative</label><b>'+Math.round(mc.probLoss*100)+'%</b></div></div>':'<div class="note">Monte-Carlo needs at least 8 closed trades'+(label?' ('+label+')':'')+'.</div>';
 }
+/* STRUCTURE / SHIELD / AFTER-THE-STOP: the three checks added against stop-outs, each measured on the signals this browser really issued.  Nothing here is a promise — a bucket is read only with about 20 closed signals. */
+function structPerfBlock(live){
+  const h=(t,sub)=>'<h4 class="mut" style="margin:16px 0 6px">'+t+(sub?' <span class="mut" style="font-weight:400">('+sub+')</span>':'')+'</h4>', ok=live.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED');
+  let o='';
+  const pT=ok.filter(t=>t.parent); if(pT.length) o+=h('By structure above the timeframe','WITH = the bigger timeframes agree · PARTLY = one opposes · MIXED / UNKNOWN = nothing clear')+perfTable(groupPerf(pT,t=>t.parent),k=>({WITH:'Structure above agrees',PARTLY:'Partly against (class B)',MIXED:'Mixed',UNKNOWN:'Not known yet',AGAINST:'Against (reversal with proof)'}[k]||k));
+  const rT=ok.filter(t=>t.rev); if(rT.length) o+=h('Reversals against the structure','a swept pool + a structure shift, half size')+perfTable(groupPerf(rT,()=>'reversal'),()=> 'Reversal with proof');
+  const sT=ok.filter(t=>t.shLvl); if(sT.length) o+=h('By manipulation level','the coin\'s risk when the signal was issued')+perfTable(groupPerf(sT,t=>t.shLvl),k=>k)+h('By pump / dump phase','where the coin\'s fast leg stood')+perfTable(groupPerf(sT.filter(t=>t.shPh),t=>t.shPh),k=>k);
+  const ps=postStats(live.filter(t=>t.post)); 
+  if(ps.n||ps.pending){ o+=h('After the stop','every stop-out is followed for its hold time: did price come back? — this tells a hunted stop from a wrong idea');
+    if(!ps.n) o+='<div class="note">'+ps.pending+' stop-out'+(ps.pending===1?' is':'s are')+' still being followed — nothing to read yet.</div>';
+    else{ const pc=v=>Math.round(v*100)+'%';
+      o+='<table class="tbl"><tbody><tr><td>Stop-outs followed</td><td>'+ps.n+(ps.pending?' (+'+ps.pending+' still running)':'')+'</td></tr><tr><td>Went on to reach target 1 (hunted)</td><td>'+ps.hunt+' · '+pc(ps.huntRate)+' <span class="mut">(range '+pc(ps.huntLo)+'–'+pc(ps.huntHi)+')</span></td></tr><tr><td>Came back to the entry, not to target 1</td><td>'+ps.reclaim+'</td></tr><tr><td>Kept going against the trade (stop was right)</td><td>'+ps.continued+'</td></tr><tr><td>No clear verdict</td><td>'+ps.chop+'</td></tr></tbody></table>'
+       +(ps.n>=15?(ps.huntRate>=.3?'<div class="warn bad" style="margin-top:8px"><b>Many stops are being hunted:</b> '+pc(ps.huntRate)+' of the stopped trades later reached target 1. Keep <b>Stop-hunt-safe stops</b> on and the manipulation shield on guard.</div>':'<div class="note" style="margin-top:8px">Most stop-outs kept going or stayed against the trade — those stops were not the problem, the idea was. The structure check and the story minimum are the levers for that.</div>'):'<div class="note" style="margin-top:8px">Read this only with about 15 followed stop-outs. Until then it is a first look, not a measured result.</div>'); } }
+  return o;
+}
 /* class A (every gate passed) against class B (a confirmation short): measured on the signals this browser actually issued, with a plain warning when B is not paying */
 function classPerfBlock(live){
   const A=perf(live.filter(t=>(t.cls||'A')==='A')), B=perf(live.filter(t=>t.cls==='B')); if(!B.n&&!A.n) return '';
@@ -8064,7 +8513,7 @@ function classPerfBlock(live){
   else note='<div class="note" style="margin-top:8px">Not enough closed signals yet to compare the classes (needs about 20 in each). Until then neither is known to be better.</div>';
   const stT=live.filter(t=>t.story!=null), stH=stT.length?'<h4 class="mut" style="margin:16px 0 6px">By setup story <span class="mut" style="font-weight:400">(how complete the institutional case was when the signal was issued — if complete stories do not win more, the check is not adding value)</span></h4>'+perfTable(groupPerf(stT,t=>storyBucket(t.story)),k=>k)+'<div class="note" style="margin-top:6px">Read this only with about 20 closed signals per bucket. Until then the story is a ranking idea, not a measured edge.</div>':'';
   const uqT=live.filter(t=>t.uq!=null), uqH=uqT.length?'<h4 class="mut" style="margin:16px 0 6px">By unified quality <span class="mut" style="font-weight:400">(the 0–100 rank at the time of the signal — if higher buckets do not win more, the score is not adding value)</span></h4>'+perfTable(groupPerf(uqT,t=>uqBucket(t.uq)),k=>k)+'<div class="note" style="margin-top:6px">Read this only with about 20 closed signals per bucket. Until then the quality score is a ranking idea, not a measured edge.</div>':'';
-  return '<h4 class="mut" style="margin:16px 0 6px">By signal class <span class="mut" style="font-weight:400">(A = every gate passed · B = engine setup confirmed, a confirmation short)</span></h4>'+perfTable(groupPerf(live,t=>t.cls||'A'),k=>k==='B'?'Class B — a confirmation short':'Class A — every gate passed')+note+stH+uqH;
+  return '<h4 class="mut" style="margin:16px 0 6px">By signal class <span class="mut" style="font-weight:400">(A = every gate passed · B = engine setup confirmed, a confirmation short)</span></h4>'+perfTable(groupPerf(live,t=>t.cls||'A'),k=>k==='B'?'Class B — a confirmation short':'Class A — every gate passed')+note+stH+uqH+structPerfBlock(live);
 }
 const SCAN_LABEL={GAINER_LONG:'Top-30 gainer · long',GAINER_SHORT:'Top-30 gainer · short',PUMP_SHORT:'Pumped coin (+25% or more) · short',LATE_LONG:'Pumped coin (+25% or more) · long',POST_PUMP_SHORT:'Pumped, giving it back · short',POST_PUMP_LONG:'Pumped, giving it back · long',HOT_SHORT:'Hot mover · short',HOT_LONG:'Hot mover · long',LOSER_SHORT:'Falling coin · short',LOSER_LONG:'Falling coin · long',VOLUME:'Top-10 by volume',REST:'Rest of the market'};
 /* HELD-BACK AUDIT: what the setups a gate kept out would have done (hypothetical — nobody traded them) */
