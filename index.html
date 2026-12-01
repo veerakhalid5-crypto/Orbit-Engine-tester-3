@@ -3630,6 +3630,11 @@ function loneFind(F,t,o){
       const f={up,r,pre,post:t-r,H:F.H[r],L:F.L[r],near,far,body,aR,time:F.c&&F.c[r]?F.c[r].time:null};
       let clean=true; if(t-r<=6) for(let j=r+1;j<=t;j++) if(!inRun(j)){ clean=false; break; }
       if(t-r>6) clean=false;
+      /* THE TURN: the run is clean up to the candle before the latest, and the latest candle turns against it (a close back toward the zone, or a rejection wick at the run's extreme).  That candle is the trigger of the pull — "zone → stretch → turn" —
+         instead of entering while the run still prints (where the checks of the gate stack rightly refuse a trade against a strong candle). */
+      let cleanB=t-r>=3&&t-r<=10; if(cleanB) for(let j=r+1;j<=t-1;j++) if(!inRun(j)){ cleanB=false; break; }
+      const ct=_cdl(F,t), bt=F.C[t]-F.O[t], rt=F.H[t]-F.L[t], wT=up?ct.up:ct.dn;
+      f.cleanB=cleanB; f.turn=cleanB&&rt>0&&((up?bt<0:bt>0)&&Math.abs(bt)>=.15*aT||(rt>=.5*aT&&wT>=.5)); f.turnWick=!!f.turn&&wT>=.5;
       f.clean=clean; Object.assign(f,loneStatus(F,f,t));
       f.away=Math.abs(F.C[t]-near)/aT; f.side=up?F.C[t]>near:F.C[t]<near;
       f.gap=up?F.L[r+2]>F.H[r]:F.H[r+2]<F.L[r]; let rvm=0; for(let j=r+1;j<=Math.min(t,r+3);j++) if(F.rv[j]>rvm) rvm=F.rv[j]; f.rvm=rvm;
@@ -3648,21 +3653,24 @@ function dLoneCandle(F,t,out){
   if(t<45) return; const aT=F.atr[t], px=F.C[t]; if(!(aT>0)) return; let did1=false, did2=false;
   for(const f of loneFind(F,t,{look:60})){
     const up=f.up, d=up?-1:1, r=f.r, n=f.post;
-    if(!did1&&f.clean&&n>=2&&n<=5&&(f.status==='UNTOUCHED'||(f.status==='PARTIAL'&&f.kind==='wick'))&&f.side){
-      const away=f.away; if(away<.8||away>4.5) continue;
+    const turn=!!f.turn;                                                                          /* the trigger is the turn candle (a candle that still runs on is the older, stricter reading) */
+    if(!did1&&((f.clean&&n>=2&&n<=5)||turn)&&(f.status==='UNTOUCHED'||(f.status==='PARTIAL'&&f.kind==='wick'))&&f.side){
+      const away=f.away; if(away<.8||away>(turn?6:4.5)) continue;
       const ext=f.runExt, inval=up?Math.max(ext+.25*aT,px+.5*aT):Math.min(ext-.25*aT,px-.5*aT), risk=Math.abs(inval-px); if(!(up?inval>px:inval<px)||risk>2.5*aT) continue;      /* beyond the run's extreme, but never closer than 0.5 ATR */
       const near=f.near, t2=f.body>=.25*f.aR?f.far:(up?f.L:f.H); if(!(up?t2<near:t2>near)) continue; if(Math.abs(px-near)<1.2*risk) continue;
-      const wk=f.wick, s=Math.min(.64,.50+(n>=3?.03:0)+(away>=1.5?.03:0)+(f.rvm>=1.5?.03:0)+(f.gap?.04:0)+(wk>=.4?.02:0)+(f.bos?.02:0)-(f.status==='PARTIAL'?.02:0)-.03*Math.max(0,n-2)), age=n-2;
+      const wk=f.wick, s=turn?Math.min(.68,.60+(away>=1.5?.03:0)+(f.rvm>=1.5?.03:0)+(f.gap?.04:0)+(wk>=.4?.02:0)+(f.bos?.02:0)+(f.turnWick?.02:0)-(f.status==='PARTIAL'?.02:0))
+          :Math.min(.64,.50+(n>=3?.03:0)+(away>=1.5?.03:0)+(f.rvm>=1.5?.03:0)+(f.gap?.04:0)+(wk>=.4?.02:0)+(f.bos?.02:0)-(f.status==='PARTIAL'?.02:0)-.03*Math.max(0,n-2)), age=turn?0:n-2;
       const col=up?'red':'green', rc=up?'green':'red', zlo=Math.min(near,t2), zhi=Math.max(near,t2); did1=true;
       out.push(_hit('E70','Unabsorbed lone candle (order-block / imbalance draw)',d,s,[
         'ONE '+col+' candle ('+pf(Math.min(f.near,f.far))+' – '+pf(Math.max(f.near,f.far))+', range '+pf(f.L)+' – '+pf(f.H)+') sits inside a run of '+rc+' candles: '+f.pre+' '+rc+' before it, '+n+' after it — status: '+LONE_ST[f.status]+(f.kind==='wick'?' (only the '+(up?'upper':'lower')+' wick was touched, the body is intact)':'; its '+(up?'sell':'buy')+' orders were never absorbed'),
         'Price is '+away.toFixed(1)+' ATR '+(up?'above':'below')+' the zone'+(f.gap?'; a true gap is left between the lone candle and the candle two after it':'')+(f.rvm>=1.5?'; volume ×'+f.rvm.toFixed(1)+' on the move away':'')+(f.bos?'; the move away broke the previous swing':''),
-        'Unabsorbed zones are usually revisited (ICT: mitigation of an order block / imbalance) — this is the move TOWARD the zone, against the last candles; a retest that holds is the ordinary order-block entry the other way'],
+        turn?'The latest candle turns against the run ('+(f.turnWick?'a rejection wick at the '+(up?'high':'low'):'a '+(up?'red':'green')+' close')+') — the trigger: the run has stopped printing and the pull toward the zone can start'
+              :'Unabsorbed zones are usually revisited (ICT: mitigation of an order block / imbalance) — this is the move TOWARD the zone, against the last candles; a retest that holds is the ordinary order-block entry the other way'],
         {inval,tgt:[near,t2],entry:[px-.25*aT,px+.25*aT],age,lvl:near,
           meta:{model:'Lone '+col+' candle in a '+rc+' run — unabsorbed zone (order block / imbalance)',expect:'the market returns to absorb the lone candle\'s zone: first to '+pf(near)+', then through it to '+pf(t2)+'; the zone is a magnet, not a guarantee — a strong trend can run on without it',
-            checks:['one '+col+' candle with '+f.pre+' '+rc+' candles before and '+n+' after it','zone status: '+LONE_ST[f.status]+' — nothing after the displacement candle has traded into the body','price '+away.toFixed(1)+' ATR from the zone (0.8 – 4.5)','stop beyond the '+(up?'high':'low')+' of the move away (0.5 – 2.5 ATR from price); first target at least 1.2 × the risk away'],
+            checks:['one '+col+' candle with '+f.pre+' '+rc+' candles before and '+n+' after it'+(turn?', the latest candle turning against the run':''),'zone status: '+LONE_ST[f.status]+' — nothing after the displacement candle has traded into the body','price '+away.toFixed(1)+' ATR from the zone (0.8 – 4.5)','stop beyond the '+(up?'high':'low')+' of the move away (0.5 – 2.5 ATR from price); first target at least 1.2 × the risk away'],
             exit:'stop '+pf(inval)+' ('+(up?'above':'below')+' the '+(up?'high':'low')+' '+pf(ext)+' of the candles after the lone one, 0.25 ATR further); take profit at the zone '+pf(zlo)+' – '+pf(zhi)+'; stand aside if price keeps closing '+(up?'higher':'lower')+' without a pullback',
-            reversal:true,counter:true,gap:f.gap,away:Math.round(away*100)/100,pre:f.pre,post:n,zone:[zlo,zhi],mitigation:f.status,lone:{up,time:f.time,H:f.H,L:f.L,near:f.near,far:f.far}}}));
+            reversal:true,counter:true,turn:turn,gap:f.gap,away:Math.round(away*100)/100,pre:f.pre,post:n,zone:[zlo,zhi],mitigation:f.status,lone:{up,time:f.time,H:f.H,L:f.L,near:f.near,far:f.far}}}));
       continue;
     }
     if(!did2&&n>=4&&f.status!=='BROKEN'&&f.status!=='SWEPT'){
@@ -3765,6 +3773,142 @@ function dDistribution(F,t,out){
 _DET.push(dDistribution);
 if(typeof module!=='undefined') module.exports={ENGINE_M4,dDistribution};
 
+/* ===== src/engine/apex.js ===== */
+/* ================================================================
+   ORBIT · APEX (E72) — one engine that reads the whole sequence the way smart-money / Wyckoff traders read it (pure — no DOM, no network, causal: bar t uses candles <= t only)
+   Why it exists: the other engines each look for ONE ingredient (a raid, a shift, a block, a gap, a spring).  Real turns and trend continuations are a SEQUENCE of the same four steps, and a trade is only
+   worth taking when the whole sequence is there.  Apex checks the sequence once, for any hour (crypto does not stop at the kill zones), any timeframe, and NAMES the model that price is following.
+
+     1  RAID     a pool of resting stops (swing high / low, equal highs / lows, session / day / week level) is run by <= 2 ATR (<= 3 ATR when the shift is an MSS) and price closes back inside within 3 candles.
+                 Something must rest there: a ranked pool, an equal level, a swing >= 15 candles old — or a young swing when the shift is a full MSS.
+     2  SHIFT    within 12 candles of the raid the structure turns the other way: a CHoCH / BOS in the trade direction (an MSS when it came with the raid and displacement),
+                 or a displacement candle that closes beyond the raid candle.
+     3  ZONE     the move away left a fair-value gap and / or an order block (born between the raid and 3 candles after the shift); the entry is that zone (the overlap of both when they overlap).
+     4  ENTRY    price returns into the zone and a candle in the trade direction closes back beyond its midpoint (the same life-cycle as every ICT model: DEVELOPING -> CONFIRMED).
+                 A strong shift (CHoCH / MSS with >= 1 ATR displacement) can also be entered on the follow-through close while price is still within 1.6 ATR of the zone.
+     PLAN        stop = the extreme of the raid (the lowest low / highest high between the raid and the shift) -/+ 0.15 ATR — the level the idea is wrong at; targets = the next pools of liquidity
+                 (_ictTargets), the last one >= 2 R away.  Entry zones in the wrong half of the leg (> 60 % for a long, < 40 % for a short) and a liquidity draw that is clearly against (vote <= -0.6) are dropped.
+
+   The model is NAMED from the ingredients (meta.model / meta.family) — the part the trader asked for: which pattern is price following?
+     ICT Power of Three (AMD)                                            the Asian-range high / low was the pool
+     Wyckoff spring -> sign of strength / upthrust -> sign of weakness   a raid of the edge of a 1.5 – 7 ATR range that held for 40 candles
+     ICT 2022 model                                                      a ranked pool + an MSS + a gap (in kill-zone hours when the timeframe has them)
+     ICT Turtle Soup                                                     a pool >= 20 candles old, a shallow stop-run, a rejection wick
+     SMC continuation (liquidity grab on the pullback -> BOS)            the raid went WITH the trend that was already in place
+     SMC reversal (liquidity grab -> CHoCH -> block / gap)               everything else
+   When one of the specific ICT models (E51–E61) describes the same zone it names the setup and Apex is listed under "also fits" (ICT_PREC, one setup is counted once).  Apex sits in the SMC cluster,
+   so it never counts as an INDEPENDENT second confirmation of the ICT engines it overlaps.
+
+   Strength is how complete and clean the sequence is — NOT a win probability: 0.46 + pool rank (+0.02 … +0.05) - young minor swing (-0.03) + equal level (+0.02) + old pool (+0.01) + rejection >= 50 % (+0.02)
+   + shift (MSS +0.07, CHoCH +0.04, BOS +0.03, displacement only +0.01) + displacement >= 1 / 1.5 ATR (+0.02 / +0.03) + zone (gap and block overlap +0.03, one of them +0.01)
+   + entry in the right half of the leg (+0.03) + draw on liquidity aligned (+0.04) or against (-0.05) — the vote of the nearest pools, not the structure / raid votes the setup itself creates + volume >= 1.3 x at the raid or the shift (+0.02) + a kill zone (+0.02), capped at 0.74.
+   NOT validated on live data: thresholds are hypotheses; the Stats tab (By engine / After the stop) measures them.
+
+   apexRead(F,t,px) is the "market read" shown in the coin detail: phase (Wyckoff / structure), bias, the last raid and shift, the zone book and the nearest draws on liquidity — and which model is
+   being followed right now, taken from the engines' own output.  It states conditions and what would invalidate them; it is NOT a forecast.
+   ================================================================ */
+const ENGINE_APEX=[
+ _E(72,'Apex (liquidity raid → shift of structure → zone → entry, the model price is following)','SMC','signal','full','candles',
+  ['Apex reversal: liquidity raid, change of character and a return to the gap / block','Apex continuation: liquidity grab on the pullback, break of structure and a return to the gap / block'],
+  'any hour, any timeframe; a pool with stops resting on it is raided by <= 2 ATR (3 ATR with an MSS) and reclaimed within 3 candles, the structure turns the same way within 12 candles (CHoCH / BOS / displacement) and leaves a gap or an order block; entry only after the return to that zone is answered (or on a strong follow-through close within 1.6 ATR); the stop sits beyond the raid, the targets are the next pools; names the ICT / SMC / Wyckoff model it follows')
+];
+ENGINE_APEX.forEach(e=>{ ENG_BY[e.id]=e; ENGINE_EXT.push(e); ENGINE_ALL.push(e); });
+ICT_IDS.push('E72'); ICT_PREC.push('E72');                          /* same life-cycle (stage / fit text) as the ICT family; the most specific model names the setup, Apex is the last in the precedence list */
+
+/* which named model does this sequence belong to?  Rule-based, first match wins.  Returns {name, family} */
+function apexModel(F,t,X){
+  const {d,sw,P,sh,zoneKind,tr0,j,pAge}=X, rk=POOL_RANK[sw.kind]||1, aj=F.atr[j], sec=F.opt&&F.opt.tfSec||300;
+  /* the range the raid came out of: the 40 candles before it */
+  let hi=-Infinity,lo=Infinity; for(let x=Math.max(0,j-40);x<j;x++){ if(F.H[x]>hi) hi=F.H[x]; if(F.L[x]<lo) lo=F.L[x]; }
+  const w=(hi-lo)/aj, edge=d>0?Math.abs(sw.lvl-lo)<=.6*aj:Math.abs(sw.lvl-hi)<=.6*aj, ranged=w>=1.5&&w<=7&&edge&&j>=40;
+  const zn=zoneKind==='BOTH'?'gap + block':zoneKind==='FVG'?'gap':'order block';
+  const mss=sh.mss, kz=F.kzId?F.kzId[j]:0, side=d>0?'sell-side':'buy-side';
+  if(sw.kind==='ASH'||sw.kind==='ASL') return {family:'ICT',name:'ICT Power of Three (AMD): Asian range raided → distribution ('+zn+' entry)'};
+  if(ranged&&(sw.n>1||pAge>=25)&&sw.ex<=1.3) return {family:'Wyckoff',name:d>0?'Wyckoff spring → sign of strength ('+zn+' entry)':'Wyckoff upthrust → sign of weakness ('+zn+' entry)'};
+  if(rk>=3&&mss&&(zoneKind==='FVG'||zoneKind==='BOTH')) return {family:'ICT',name:'ICT 2022 model: raid of '+(KIND_TXT[sw.kind]||'a ranked pool')+' → MSS → '+zn+(sec<=3600&&kz>=2?' (kill zone)':'')};
+  if(pAge>=20&&sw.ex<=1.3&&sw.rej>=.4&&sw.bars<=3) return {family:'ICT',name:'ICT Turtle Soup: failed break of a '+pAge+'-candle-old level → '+(sh.kind==='DISP'?'displacement':sh.kind)+' → '+zn};
+  if(tr0===d) return {family:'SMC',name:'SMC continuation: '+side+' liquidity grab on the pullback → BOS → '+zn+' entry'};
+  return {family:'SMC',name:'SMC reversal: '+side+' liquidity grab → '+(sh.kind==='DISP'?'displacement':sh.kind)+' → '+zn+' entry'};
+}
+
+function dApex(F,t,out){
+  if(t<60||!F.bornAt||!F.sweepAt||!F.struct||!F.dsp||!F.pools) return; const a=F.atr[t]; if(!(a>0)) return; const done={'1':false,'-1':false};
+  for(let j=t;j>=Math.max(30,t-24);j--){
+    const sw=F.sweepAt[j]; if(!sw||!sw.P||done[sw.dir]) continue; const d=sw.dir, P=sw.P, rk=POOL_RANK[sw.kind]||1, aj=F.atr[j]; if(!(aj>0)) continue;
+    const pAge=j-P.b;
+    if(!(sw.ex>=.05&&sw.ex<=3)||sw.bars>3) continue;                                                           /* a grab, not a breakout (<= 2 ATR; up to 3 ATR only together with an MSS, see below) */
+    /* 2) the shift */
+    let sh=null;
+    for(let k=j;k<=Math.min(t,j+12)&&!sh;k++){
+      const ar=F.structAt[k]; if(ar) for(const e of ar){ if(e.dir===d&&!e.init){ sh={e,k,kind:e.kind,mss:!!e.mss,disp:e.disp||0}; break; } }
+      if(!sh&&k>j&&F.dsp[k]===d&&(d>0?F.C[k]>F.H[j]:F.C[k]<F.L[j])) sh={e:null,k,kind:'DISP',mss:false,disp:Math.abs(F.C[k]-F.O[k])/(F.atr[k]||aj)};
+    }
+    if(!sh) continue;
+    if(!(rk>=2||sw.n>1||pAge>=15||sh.mss)) continue;                                                           /* something rests on the pool — a young minor swing counts only when the shift is a full MSS (CHoCH + sweep + displacement) */
+    if(sw.ex>2&&!sh.mss) continue;                                                                             /* a deep run needs the strongest shift to be called a raid */
+    /* the true extreme of the raid: the lowest low (highest high) from the raid to the shift */
+    let ext=d>0?Infinity:-Infinity; for(let x=j;x<=sh.k;x++){ if(d>0?F.L[x]<ext:F.H[x]>ext) ext=d>0?F.L[x]:F.H[x]; }
+    /* 3) the zone the move left behind */
+    const fv=[],ob=[];
+    for(let x=Math.max(1,j-1);x<=Math.min(t,sh.k+3);x++){ const zs=F.bornAt[x]; if(!zs) continue; for(const g of zs){ if(g.dir!==d) continue; if(g.kind==='FVG') fv.push(g); else if(g.kind==='OB') ob.push(g); } }
+    let zTop=null,zBot=null,zk=null,best=Infinity;
+    for(const g of fv) for(const o of ob){ const top=Math.min(g.top,o.top), bot=Math.max(g.bot,o.bot); if(top-bot>=.1*a){ const dist=Math.abs((d>0?top:bot)-F.C[t]); if(dist<best){ best=dist; zTop=top; zBot=bot; zk='BOTH'; } } }
+    if(zk==null){ for(const g of fv.concat(ob)){ const dist=Math.abs((d>0?g.top:g.bot)-F.C[t]); if(g.top-g.bot>=.1*a&&dist<best){ best=dist; zTop=g.top; zBot=g.bot; zk=g.kind; } } }
+    if(zk==null) continue;
+    /* the right half of the leg: a long wants the discount, a short the premium */
+    const mid=(zTop+zBot)/2, pd=_legPos(F,j,t,d,ext,mid); if(pd!=null&&(d>0?pd>.6:pd<.4)) continue;
+    /* the liquidity draw at the shift: the only part of the bias that is NOT the setup itself (the structure vote has just flipped with the shift and the raid vote is the raid) */
+    const dw=F.drawAt?F.drawAt(sh.k):null, bi=dw?dw.vote:0, al=bi*d; if(al<=-.6) continue;
+    const inval=d>0?ext-.15*a:ext+.15*a, tr0=F.trend[Math.max(0,j-1)], kz=F.kzId?F.kzId[j]:0;
+    const M=apexModel(F,t,{d,sw,P,sh,zoneKind:zk,tr0,j,pAge}), cont=tr0===d, strong=(sh.kind==='CHoCH'||sh.mss)&&sh.disp>=1;
+    let rvm=0; for(let x=Math.max(0,j-1);x<=Math.min(t,sh.k);x++) if(F.rv&&F.rv[x]>rvm) rvm=F.rv[x];
+    const young=rk<2&&sw.n<2&&pAge<15;                                                                         /* a young minor swing: only the MSS itself makes it a raid */
+    const s=Math.min(.74,.46+(rk>=4?.05:rk>=3?.04:rk>=2?.02:0)+(young?-.03:0)+(sw.n>1?.02:0)+(pAge>=30?.01:0)+(sw.rej>=.5?.02:0)+(sh.mss?.07:sh.kind==='CHoCH'?.04:sh.kind==='BOS'?.03:.01)+(sh.disp>=1.5?.03:sh.disp>=1?.02:0)
+      +(zk==='BOTH'?.03:.01)+(pd!=null&&(d>0?pd<=.5:pd>=.5)?.03:0)+(al>=.3?.04:al<=-.3?-.05:0)+(rvm>=1.3?.02:0)+(kz>1?.02:0));
+    const side=d>0?'sell-side':'buy-side', zone=pf(zBot)+' – '+pf(zTop), zname=zk==='BOTH'?'gap + block':zk==='FVG'?'fair-value gap':'order block';
+    const checks=['raid: '+side+' liquidity at the '+(KIND_TXT[sw.kind]||'level')+' '+pf(sw.lvl)+(sw.n>1?' (×'+sw.n+')':'')+' run by '+sw.ex.toFixed(1)+' ATR, closed back inside'+(sw.rej>=.4?' (rejection wick '+Math.round(sw.rej*100)+'%)':''),
+      'shift: '+(sh.kind==='DISP'?'a displacement candle closed beyond the raid candle':sh.kind+(sh.mss?' with sweep and displacement (MSS)':''))+' '+(t-sh.k===0?'on the latest candle':(t-sh.k)+' candles ago'),
+      'zone: '+zname+' '+zone+(pd!=null?' · '+Math.round(pd*100)+'% of the leg ('+(d>0?'discount':'premium')+' side '+((d>0?pd<=.5:pd>=.5)?'ok':'is the far half')+')':''),
+      'liquidity draw '+(al>=.3?'aligned':al<=-.3?'against (penalised)':'neutral')+' ('+Math.round(bi*100)+')'];
+    const opts={id:'E72',model:M.name,label:'Apex sequence',setup:cont?'Apex continuation: liquidity grab on the pullback, break of structure and a return to the '+zname:'Apex reversal: liquidity raid, change of character and a return to the '+zname,d,zTop,zBot,form:sh.k,inval,s,lvl:sw.lvl,checks,
+      evForm:[M.name,'the '+side+' liquidity at '+pf(sw.lvl)+' was '+(cont?'grabbed on a pullback':'raided')+' ('+sw.ex.toFixed(1)+' ATR) and price closed back inside; structure then turned '+(d>0?'up':'down')+' ('+(sh.kind==='DISP'?'displacement':sh.kind)+', '+sh.disp.toFixed(1)+' ATR), leaving a '+zname+' '+zone],
+      meta:{family:M.family,apex:true,reversal:!cont,raid:{kind:sw.kind,lvl:sw.lvl,ext,ageBars:pAge,depth:Math.round(sw.ex*100)/100},sweep:{kind:sw.kind,lvl:sw.lvl,ext},fvg:zk!=='OB'?{top:zTop,bot:zBot}:null,block:zk!=='FVG'?{top:zTop,bot:zBot}:null,shift:sh.kind,mss:sh.mss,zone:{kind:zk,top:zTop,bot:zBot},pd:pd!=null?Math.round(pd*100)/100:null,draw:Math.round(bi*100)/100,
+        expect:'after the '+side+' liquidity at '+pf(sw.lvl)+' was '+(cont?'grabbed':'raided')+' and structure turned '+(d>0?'up':'down')+', price usually returns to the '+zname+' '+zone+' and then runs to the next liquidity; wrong if it trades through '+pf(inval)}};
+    if(strong&&t-sh.k<=3) opts.follow=sh.k, opts.chase=1.6, opts.maxAge=3;
+    if(_live(_ictEmit(F,t,out,opts))) done[d]=true;
+  }
+}
+_DET.push(dApex);
+
+/* ---------------- the market read (coin detail) ---------------- */
+function apexRead(F,t,px){
+  if(!F||!F.atr||!(t>=60)) return null; const a=F.atr[t]; if(!(a>0)) return null; px=fin(px)?px:F.C[t];
+  const tr=F.trend[t], pd=F.pd[t], B=F.ictBiasAt?F.ictBiasAt(t):{bias:0,parts:[]}, bi=B.bias;
+  let wy=null; try{ wy=typeof wyckoffLite==='function'?wyckoffLite(F):null; }catch(e){}
+  const lastS=F.struct.filter(e=>e.i<=t&&!e.init).slice(-1)[0], sAge=lastS?t-lastS.i:null, lastR=(()=>{ for(let j=t;j>=Math.max(0,t-30);j--) if(F.sweepAt[j]) return {e:F.sweepAt[j],age:t-j}; return null; })();
+  /* phase: Wyckoff when a clean range exists, otherwise the swing structure */
+  let phase='UNCLEAR', ptxt='no clear phase';
+  if(wy&&wy.phase){ phase=wy.phase.toUpperCase(); ptxt=wy.txt; }
+  else if(lastS&&sAge<=12&&lastS.kind==='CHoCH'){ phase=lastS.dir>0?'TURNING UP':'TURNING DOWN'; ptxt='a change of character '+(lastS.dir>0?'up':'down')+' '+sAge+' candle'+(sAge===1?'':'s')+' ago — the previous trend has been broken'; }
+  else if(tr>0){ phase='MARKUP'; ptxt='higher highs and higher lows — swing structure is bullish'; }
+  else if(tr<0){ phase='MARKDOWN'; ptxt='lower highs and lower lows — swing structure is bearish'; }
+  /* the zone book: live gaps and blocks within 8 ATR */
+  const zs=[]; for(const Z of F.zones){ if((Z.kind!=='FVG'&&Z.kind!=='OB')||Z.born>=t||!(Z.end==null||t<Z.end)) continue; const near=Z.dir>0?Z.top:Z.bot, dist=(near-px)/a; if(Math.abs(dist)>8&&!(px>=Z.bot&&px<=Z.top)) continue; zs.push({kind:Z.kind,dir:Z.dir,top:Z.top,bot:Z.bot,dist,inside:px>=Z.bot&&px<=Z.top,born:Z.born}); }
+  zs.sort((x,y)=>Math.abs(x.dist)-Math.abs(y.dist)); const below=zs.filter(z=>z.top<=px||z.inside).slice(0,2), above=zs.filter(z=>z.bot>=px||z.inside&&!below.includes(z)).slice(0,2);
+  /* the model price is following right now — taken from the engines' own output, never invented here */
+  let follow=null; try{ const hs=engineScan(F,t,{all:true,min:.5}).filter(h=>ICT_IDS.indexOf(h.id)>=0&&h.stage!=='INVALIDATED').sort((x,y)=>(x.stage==='CONFIRMED'?0:1)-(y.stage==='CONFIRMED'?0:1)||y.strength-x.strength); if(hs.length){ const h=hs[0]; follow={id:h.id,dir:h.dir,stage:h.stage||'CONFIRMED',strength:h.strength,model:(h.meta&&h.meta.model)||h.setup,also:(h.meta&&h.meta.also)||[],inval:h.inval,tgt:h.tgt||null}; } }catch(e){}
+  const dr=F.drawAt?F.drawAt(t):null, dtx=p=>p?(KIND_TXT[p.kind]||'a level')+(p.n>1?' ×'+p.n:'')+' '+pf(p.p)+' ('+p.dist.toFixed(1)+' ATR '+(p.p>px?'above':'below')+')':null;
+  const prot=bi>=.25?F.slP[t]:bi<=-.25?F.shP[t]:NaN;
+  const scen=follow&&fin(follow.inval)?(follow.dir>0?'long':'short')+' idea is in place ('+(follow.stage==='CONFIRMED'?'the return to the zone was answered':'waiting for the return to the zone')+'): wrong '+(follow.dir>0?'below ':'above ')+pf(follow.inval)+(follow.tgt&&follow.tgt.length?'; first liquidity target '+pf(follow.tgt[0]):'')
+    :bi>=.25?'bias is UP: the nearest draw is '+(dtx(dr&&dr.up)||'not defined')+'; the idea is wrong below '+(fin(prot)?pf(prot):'the last swing low')
+    :bi<=-.25?'bias is DOWN: the nearest draw is '+(dtx(dr&&dr.dn)||'not defined')+'; the idea is wrong above '+(fin(prot)?pf(prot):'the last swing high')
+    :'no clear bias — wait for a raid of liquidity followed by a shift of structure';
+  return {t,px,phase,ptxt,bias:Math.round(bi*100),biasParts:B.parts.map(p=>p.txt),trend:tr,pd:fin(pd)?Math.round(pd*100):null,
+    raid:lastR?{dir:lastR.e.dir,kind:lastR.e.kind,lvl:lastR.e.lvl,age:lastR.age}:null,shift:lastS?{kind:lastS.kind,dir:lastS.dir,age:sAge}:null,
+    zones:{below,above},draw:{up:dtx(dr&&dr.up),dn:dtx(dr&&dr.dn)},follow,scenario:scen};
+}
+if(typeof module!=='undefined') module.exports={ENGINE_APEX,dApex,apexModel,apexRead};
+
 /* ===== src/engine/methods.js ===== */
 /* ================================================================
    THE 50 TRADING METHODS ↔ THE ENGINES (pure — no DOM, no network)
@@ -3783,8 +3927,8 @@ const METHODS=[
  _M(1,'Inner Circle Trader (ICT)','price is delivered from one pool of liquidity to the next; smart money raids resting orders, shifts structure and trades back into an inefficiency',['E51','E52','E53','E54','E55','E56','E57','E58','E59','E60','E61'],
    ['liquidity sweep','fair-value gap','order block / breaker / mitigation block','market-structure shift','optimal trade entry','premium / discount','Silver Bullet','2022 model','Unicorn','Judas swing','Turtle Soup','Market Maker model','Power of Three (AMD)','Candle Range Theory'],
    'stop beyond the structure that fails (the raided extreme or the far edge of the zone); targets = the next unswept liquidity pools in order; the card prints the exit plan',{note:'inverse fair-value gap, balanced price range and breaker reactions live in engine 2. The Venom model (session raid and reversal) has no engine of its own — the Judas swing and Power-of-Three engines cover session raids. One Shot One Kill is a selection discipline, not a pattern: Settings → Signal strictness (Precision) is the nearest thing the engine has'}),
- _M(2,'Smart Money Concepts (SMC)','institutions leave footprints — structure breaks, order blocks and liquidity grabs — and price returns to them',['E02','E08','E53','E70'],
-   ['break of structure','change of character','order block','unabsorbed lone candle (order-block / imbalance draw)','liquidity pools (equal highs / lows)','inducement','mitigation'],'stop beyond the order block / the swept swing; targets = the opposite liquidity pool, then the next higher-timeframe level'),
+ _M(2,'Smart Money Concepts (SMC)','institutions leave footprints — structure breaks, order blocks and liquidity grabs — and price returns to them',['E02','E08','E53','E70','E72'],
+   ['break of structure','change of character','order block','unabsorbed lone candle (order-block / imbalance draw)','Apex sequence: raid → shift → zone, named by the model it follows','liquidity pools (equal highs / lows)','inducement','mitigation'],'stop beyond the order block / the swept swing; targets = the opposite liquidity pool, then the next higher-timeframe level'),
  _M(3,'Wyckoff method','large operators accumulate and distribute inside ranges; springs, upthrusts and tests mark the turn',['E11','E71'],
    ['accumulation / distribution range','spring','upthrust','test','sign of strength / weakness','markup / markdown'],'stop beyond the spring / upthrust extreme; targets = the other side of the range, then the range height projected',{note:'phases are read from candles only; the composite-operator tape is not available'}),
  _M(4,'Volume Spread Analysis (VSA)','the relation of volume to candle spread and close shows who is in control: effort without result means absorption',['E62'],
@@ -3899,7 +4043,7 @@ function methodBasis(sig){
 const BASIS_OF={E02:'SMC',E08:'SMC · supply / demand zone',E11:'Wyckoff',E05:'Trendline',E06:'Chart pattern',E24:'Harmonic pattern',E65:'Gann',E23:'Elliott wave',
   E04:'Market structure',E07:'Breakout / retest',E55:'ICT · optimal trade entry',E63:'Turtle breakout',E64:'Dow theory',E67:'Opening-range breakout',E68:'Flag / bounce pattern',
   E01:'Order flow',E62:'Volume spread analysis',E66:'Exhaustion (blow-off / capitulation)',E03:'Volume profile',E18:'VWAP',E19:'Market profile',E10:'Momentum',E31:'Volatility squeeze',E32:'Momentum',
-  E69:'EMA 99 / 200 cross',E70:'SMC · lone-candle zone',E71:'Wyckoff · distribution / accumulation break',E15:'Relative strength',E20:'Mean reversion',E26:'Trend model',E38:'Regression channel',E58:'ICT · Turtle Soup'};
+  E69:'EMA 99 / 200 cross',E70:'SMC · lone-candle zone',E71:'Wyckoff · distribution / accumulation break',E72:'Apex · raid → shift → zone (ICT / SMC / Wyckoff)',E15:'Relative strength',E20:'Mean reversion',E26:'Trend model',E38:'Regression channel',E58:'ICT · Turtle Soup'};
 function basisOf(eid){
   if(BASIS_OF[eid]) return BASIS_OF[eid]; const n=+String(eid).slice(1); if(n>=51&&n<=61) return 'ICT'; const E=ENG_BY[eid]; return E?(E.cluster==='SMC'?'SMC':E.cluster==='STRUCT'?'Market structure':E.cluster==='MOM'?'Momentum':E.cluster==='FLOW'?'Order flow':E.name):null;
 }
@@ -4197,10 +4341,21 @@ function makePlan(dir,bars,L,M,atr5,levels,swing,ov,hunt){
   /* STOP-HUNT PROTECTION: a stop that sits ON a significant, not-yet-raided liquidity pool is the obvious place for the raid wick to go — it is moved to just beyond the pool (the usual raid depth × the coin's hunt multiplier:
      deeper on thin coins).  The risk grows, so the quantity shrinks (size = risk ÷ distance) and the reward multiples shrink with it — the gates below see the REAL stop. */
   let hunted=null;
-  if(hunt&&hunt.led&&hunt.led.a>0){ const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above;
+  if(hunt&&hunt.mode!=='wait'&&hunt.led&&hunt.led.a>0){ const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above;
     const hit=(side||[]).filter(P=>P.sig&&P.st!=='swept'&&Math.abs(P.p-sl)<=LIQ.stopAt*la&&((dir>0&&P.p<px)||(dir<0&&P.p>px))).sort((x,y)=>Math.abs(x.p-sl)-Math.abs(y.p-sl))[0];
     if(hit){ const safe=dir>0?hit.p-(LIQ.raid+.05)*la*hunt.mul:hit.p+(LIQ.raid+.05)*la*hunt.mul;
       if(dir>0?safe<sl:safe>sl){ hunted={from:sl,to:safe,pool:hit.txt,st:hit.st,mul:hunt.mul}; sl=safe; risk=(px-sl)*dir; } } }
+  /* RAID FIRST (hunt mode 'wait'): instead of pushing the stop far away (a raid that goes further still hits it), the trade waits until the raid has happened.
+     pend  = a significant liquidity pool that is NOT yet raided sits inside the stop range (or within a third of an ATR beyond it): the market is drawn to it first — the plan is flagged and the signal is held until the pool is taken.
+     trap  = a significant raid IN THE TRADE'S DIRECTION happened in the last 12 candles (stops below the lows for a long): the manipulation is done, and the stop goes beyond its wick (+ a buffer), the one place the same hunters have no reason to return to. */
+  let pend=null,trap=null;
+  if(hunt&&hunt.mode==='wait'&&hunt.led&&hunt.led.a>0){ const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above;
+    const pl=(side||[]).filter(P=>P.sig&&P.st!=='swept'&&((dir>0&&P.p<px&&P.p>=sl-LIQ.stopAt*la)||(dir<0&&P.p>px&&P.p<=sl+LIQ.stopAt*la))).sort((x,y)=>Math.abs(x.p-px)-Math.abs(y.p-px))[0];
+    if(pl) pend={pool:pl.txt,p:pl.p,st:pl.st,atr:Math.abs(px-pl.p)/la};
+    const sw=(hunt.led.sweeps||[]).find(x=>x.dir===dir&&x.sig&&x.age<=12), F=hunt.F;
+    if(sw&&F&&F.L&&F.H){ let wick=dir>0?Infinity:-Infinity; for(let i=Math.max(0,hunt.led.t-sw.age);i<=hunt.led.t;i++){ wick=dir>0?Math.min(wick,F.L[i]):Math.max(wick,F.H[i]); }
+      const safe=dir>0?wick-.2*la*hunt.mul:wick+.2*la*hunt.mul;
+      if(isFinite(wick)&&(dir>0?safe<px:safe>px)){ trap={wick,lvl:sw.lvl,age:sw.age,txt:sw.txt,from:sl,to:(dir>0?Math.min(sl,safe):Math.max(sl,safe))}; if(dir>0?safe<sl:safe>sl){ sl=safe; risk=(px-sl)*dir; } } } }
   if(risk<.8*a){ sl=px-dir*.8*a; risk=.8*a; }
   const tooWide=risk>4*a;
   const entry={mid:px,lo:dir>0?px-.2*a:px-.1*a,hi:dir>0?px+.1*a:px+.2*a};
@@ -4212,7 +4367,7 @@ function makePlan(dir,bars,L,M,atr5,levels,swing,ov,hunt){
   const t2=cands.find(x=>R(x)>=Math.max(far?2.6:2.2,tps[0].r+.5)&&R(x)<=m2); tps.push(t2?{p:t2.p,r:R(t2),src:t2.src}:{p:px+dir*Math.max(p2,tps[0].r+1)*risk,r:Math.max(p2,tps[0].r+1),src:'risk-multiple projection'});
   const t3=cands.find(x=>R(x)>=tps[1].r+.8&&R(x)<=m3); tps.push(t3?{p:t3.p,r:R(t3),src:t3.src}:{p:px+dir*Math.max(p3,tps[1].r+1.4)*risk,r:Math.max(p3,tps[1].r+1.4),src:'risk-multiple projection'});
   const near=cands.find(x=>x.block&&R(x)>0);      // only a strong opposing order block blocks the way; liquidity pools are targets, not walls
-  return {dir,entry,px,sl,risk,riskPct:risk/px*100,atr:a,tps,room:near?R(near):9,roomSrc:near?near.src:'',tooWide,tac,hunt:hunted,
+  return {dir,entry,px,sl,risk,riskPct:risk/px*100,atr:a,tps,room:near?R(near):9,roomSrc:near?near.src:'',tooWide,tac,hunt:hunted,pend,trap,
     liq10:liqPrice(px,dir,10),liq25:liqPrice(px,dir,25)};
 }
 
@@ -4247,6 +4402,8 @@ function engineBundle(R,ctx,deep){
 function advOpts(R,ctx,man,px,hc){ return {manip:man?man.risk:null,smt:smtFor(R,ctx),px,htf:hc||null}; }
 /* ---------------- signal gating: reject weak / unconfirmed / late setups ---------------- */
 const MAN_WAIVE=['pd','thin','trap','spike','new','fund'];        /* manipulation flags that a pumped / dumped coin is EXPECTED to show (wash trading, spoofing and exchange-specific prices are not on this list) */
+/* the institutional veto list holds nothing but the choppy-market veto */
+function chopOnly(adv){ return !!(adv&&adv.veto&&adv.veto.length&&adv.veto.every(v=>/volatile chop/.test(v))); }
 function gateSignal(ev,dir,bars,L,ctx,deep,o){
   o=o||{}; const sc=dir>0?ev.up:ev.dn, S=dir>0?ev.M.up:ev.M.dn, M=ev.M, man=ev.man;
   const g=[], add=(ok,txt,hard)=>g.push({ok,txt,hard:hard!==false}); let verdict=null;
@@ -4259,6 +4416,8 @@ function gateSignal(ev,dir,bars,L,ctx,deep,o){
     if(!odOk&&isReversalSetup(top)) g[g.length-1].waive='the '+(dir>0?'selling':'buying')+' momentum has not stopped yet — a reversal trade is entered before it does';
     /* the second opinion: score BOTH sides from the engines, the institutional confluence and the flow evidence, and the candle the setup sits on */
     verdict=directionVerdict(ev,deep,dir); add(verdict.ok,verdict.txt);
+    /* a PULL toward an unabsorbed lone-candle zone (E70, with its turn candle) is a counter-move by design: the flow and the institutional read still describe the run that is ending, so they lean the other way — a missing confirmation (class B), unless the engines themselves point the other way */
+    if(!verdict.ok&&top&&top.id==='E70'&&top.meta&&top.meta.turn&&!verdict.rows.some(r=>r.k==='eng'&&r.state==='against')) g[g.length-1].waive='the flow and institutional read still lean with the run — a pull toward an unabsorbed zone is a counter-move by design';
     const cq=candleQuality(bars,L,dir); if(cq.txt) add(cq.ok,cq.txt);
   }else{
     add(sc.stage>=3&&sc.stage<=4&&(sc.raw==null||(sc.raw>=3&&sc.raw<=4)),'Stage '+sc.stage+' ('+(dir>0?ENG.stageName:ENG.stageNameDn)[sc.stage]+') — an actionable signal needs confirmation (stage 3 or 4); stages 1-2 are watch alerts only');
@@ -4279,11 +4438,14 @@ function gateSignal(ev,dir,bars,L,ctx,deep,o){
     const txt='Institutional confluence: '+tierName(adv.tier)+' ('+Math.round(adv.score)+'/100, '+adv.nAgree+' of '+adv.nKnown+' concept families agree)';
     if(o.advTier){ const ok=TIER_RANK[adv.tier]>=TIER_RANK[o.advTier]; add(ok,txt+(ok?'':' — this preset needs '+tierName(o.advTier)));
       /* a WEAK (not vetoed) institutional read is a missing CONFIRMATION, not evidence against the trade: it can be waived into a class-B signal (see gateWaiver) */
-      if(!ok&&adv.tier==='WEAK') g[g.length-1].waive='institutional confluence is weak ('+Math.round(adv.score)+'/100, '+adv.nAgree+' of '+adv.nKnown+' concept families agree)'; }
+      if(!ok&&adv.tier==='WEAK') g[g.length-1].waive='institutional confluence is weak ('+Math.round(adv.score)+'/100, '+adv.nAgree+' of '+adv.nKnown+' concept families agree)';
+      else if(!ok&&adv.tier==='VETOED'&&chopOnly(adv)&&top&&isReversalSetup(top)) g[g.length-1].waive='the institutional read is vetoed only by a ranging / choppy market ('+Math.round(adv.score)+'/100) — a reversal model starts from a range and the regime read lags the shift'; }
     else add(adv.tier!=='VETOED',txt,false);
     if(o.advVeto&&adv.veto.length) add(false,'Institutional veto: '+adv.veto[0]);
+    /* a reversal model (sweep of a range's liquidity, shift of structure, Judas swing, spring, AMD) starts FROM a range, and the regime read lags the shift — "volatile chop" alone is no evidence against it; any other veto (higher-timeframe conflict, a strong opposing zone, high manipulation risk) still blocks */
+    if(o.advVeto&&chopOnly(adv)&&top&&isReversalSetup(top)) g[g.length-1].waive='the market was ranging / choppy — a reversal model starts from a range and the regime read lags the shift of structure';
   }else if(o.advTier) add(false,'Institutional confluence could not be evaluated (not enough 5-minute history)');
-  let hunt=null; try{ const F=ctx&&ctx.hunt===true&&deep&&deep.rep&&deep.rep.F; if(F&&typeof liquidityLedger==='function'){ const led=liquidityLedger(F,F.n-1,bars[L].c); if(led) hunt={led,mul:typeof shieldHuntMul==='function'?shieldHuntMul(ctx):1}; } }catch(e){ hunt=null; }
+  let hunt=null; try{ const F=ctx&&ctx.hunt&&deep&&deep.rep&&deep.rep.F; if(F&&typeof liquidityLedger==='function'){ const led=liquidityLedger(F,F.n-1,bars[L].c); if(led) hunt={led,F,mode:ctx.hunt==='wait'?'wait':'widen',mul:typeof shieldHuntMul==='function'?shieldHuntMul(ctx):1}; } }catch(e){ hunt=null; }
   const plan=makePlan(dir,bars,L,M,deep&&deep.atr5,deep&&deep.levels,deep&&deep.swing,o.indep&&top?{sl:top.inval,tgt:top.tgt,far:!!o.far}:null,hunt);
   if(plan.hunt) add(true,'Stop placed beyond the liquidity pool it sat on: '+plan.hunt.pool+' ('+plan.hunt.st+') — moved from '+pf(plan.hunt.from)+' to '+pf(plan.hunt.to)+' so the usual raid wick does not take it'+(plan.hunt.mul>1?' (raids run deeper on this kind of coin: ×'+plan.hunt.mul+')':'')+'; the size shrinks to keep the same money at risk',false);
   if(plan.tac&&!plan.tooWide){ const tx='the level that invalidates this idea ('+pf(plan.tac.sl)+') is '+plan.tac.atr.toFixed(1)+' ATR away — the stop here is the '+(plan.tac.kind==='atr'?'3-ATR stop from price — a late entry':'nearer recent extreme')+' ('+(plan.risk/plan.atr).toFixed(1)+' ATR, '+plan.riskPct.toFixed(2)+'%); a close beyond '+pf(plan.tac.sl)+' is a deeper failure, size for the stop shown';
@@ -4361,7 +4523,7 @@ function gateWaiver(g){
    so those two checks become "not confirmed yet" (class B) for it instead of a block.  Reads the setup name and an explicit meta.reversal flag. */
 function isReversalSetup(h){
   if(!h) return false; if(h.meta&&h.meta.reversal) return true;
-  return /reversal|exhaustion|climax|upthrust|spring|failed auction|capitulation|dead-cat|rejection|\btrap\b|divergence|blow-off|turtle soup|judas/i.test(String(h.setup||''));
+  return /reversal|exhaustion|climax|upthrust|spring|failed auction|capitulation|dead-cat|rejection|\btrap\b|divergence|blow-off|turtle soup|judas|raid|stop-run|sweep & reclaim|change of character|market-structure shift|mitigation block|market maker|silver bullet|power of three|\bAMD\b|unicorn/i.test(String(h.setup||''));       /* the ICT models all begin with a raid of liquidity and a shift of structure: reversals by construction */
 }
 
 /* an engine whose measured record is clearly poor is paused (see the header) */
@@ -6409,7 +6571,7 @@ Registry.prototype.add=function(sig,preset){
   sig.id=sig.id||('S'+(++this.seq)+'-'+sig.sym+'-'+sig.t); const ex=this.byId(sig.id); if(ex) return ex;
   sig.preset=preset||sig.preset; this.lastKey[sig.sym+'|'+sig.dir+'|'+(sig.preset||'')]=sig.t;
   sig.trade=newTrade(sig); const tr=sig.trade; tr.score=sig.score; tr.src=sig.src||'live'; tr.preset=sig.preset; tr.tf=sig.tf||presetTf(sig.preset); tr.peer=sig.mind&&sig.mind.peer?sig.mind.peer.state:null; tr.dom=sig.mind&&sig.mind.peer?sig.mind.peer.dom:null; tr.dir=sig.dir; tr.cond=sig.cond; tr.stage=sig.stage; tr.tier=sig.tier; tr.top=sig.top;
-  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null; tr.parent=sig.parent?sig.parent.state:null; tr.shLvl=sig.shield?sig.shield.level:null; tr.shPh=sig.shield&&typeof shieldPhaseBucket==='function'?shieldPhaseBucket(sig.shield):null; tr.rev=sig.reversal?1:0;
+  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null; tr.parent=sig.parent?sig.parent.state:null; tr.shLvl=sig.shield?sig.shield.level:null; tr.shPh=sig.shield&&typeof shieldPhaseBucket==='function'?shieldPhaseBucket(sig.shield):null; tr.rev=sig.reversal?1:0; tr.raid=sig.trap?1:0; tr.zp=sig.zonePull?1:0;
   sig.events=[{t:sig.t,k:'signal',txt:(sig.etype||'Signal')+' generated · '+(sig.dir>0?'LONG':'SHORT')+' · evidence '+Math.round(sig.score)}];
   this.sigs.push(sig);
   /* over the cap: make room from the oldest CLOSED class-B signals first (they are the many), then the oldest closed ones — open signals and the rarer class-A history are kept */
@@ -6457,7 +6619,8 @@ const AUDIT_GROUPS={
   htf:'Higher-timeframe structure opposed', late:'Late long on a pumped coin', tier:'Conviction below the preset', prec:'Precision mode (second confirmation)', lead:'BTC moving against the trade',
   micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum',
   struct:'Structure above the timeframe opposed (structure first)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
-  cost:'Stop too close — costs eat the risk'
+  cost:'Stop too close — costs eat the risk',
+  raid:'Raid first — unraided liquidity inside the stop range'
 };
 /* sig: a signal-shaped object with a plan, or a function that builds one (called only when the shadow will really be recorded) */
 function auditAdd(sig,rec,dir,tf,grp,why){
@@ -7087,7 +7250,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:true,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -7132,7 +7295,7 @@ function slimSig(s){ if(s.trade&&s.trade.state==='CLOSED'){ const c=Object.assig
 /* ---------------- evaluation pipeline ---------------- */
 function btcRet(n){ const b=MK.syms.get('BTCUSDT'); if(!b||b.bars.length<n+2) return undefined; const A=b.bars; return (A[A.length-1].c/A[A.length-1-n].c-1)*100; }
 /* btcBars: the BTC 1-minute buffer, used for the SMT-divergence and relative-value engines (never for the coin's own bars) */
-function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,cat:rec.cat||'crypto',volRank:rec.volRank||0,hunt:SET.hunt!==false,q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
+function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,cat:rec.cat||'crypto',volRank:rec.volRank||0,hunt:SET.hunt===false?false:SET.hunt==='widen'?true:'wait',q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
 /* engine-led mode: is there an engine setup strong enough to be worth running the gates on? */
 function engineReady(ev,dir,P){ const e=ev&&ev.deep&&ev.deep.eng?(dir>0?ev.deep.eng.up:ev.deep.eng.dn):null; return !!(e&&e.top&&e.top.strength>=(P.engMin||.6)); }
 /* RADAR of engine setups: an engine reports a setup on one timeframe right now, but no signal exists yet. For each one: what is it still waiting for?
@@ -7220,11 +7383,14 @@ function evalTf(rec,id){
   const sc=tfScan(id,candles,bars,L,ctxFor(rec)); (rec.tfEv||(rec.tfEv={}))[id]=sc; if(!sc.ok) return; sc.at=now;
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F){ const lr=loneRecord(id,rp.F,rp.t,TFSIG.sec[id]); if(lr){ (rec.lone||(rec.lone={}))[id]=lr; GB.t=0; } } }catch(e){ ERR++; MK.lastErr=e; }   /* the unabsorbed-liquidity map reads the same features: no second pass over the candles */
   const W=tfWhyBox(id); W.scan++;
-  [1,-1].forEach(dir=>{ const d=sc.dirs[dir]; if(!d||d.forming) return; DIAG.tfHit++; W.hit++; if(!d.ok){ (d.wait||[]).slice(0,3).forEach(w=>tfWhy(id,w)); if(!(SET.flow!=='strict'&&d.g&&gateWaiver(d.g).ok)) return; W.softPass=(W.softPass||0)+1; } else{ DIAG.tfGate++; W.pass++; } tryConfirmTf(rec,dir,id,sc,false); });
+  try{ [1,-1].forEach(dir=>{ const d=sc.dirs[dir]; if(!d||d.forming) return; TFCUR={rec,dir}; DIAG.tfHit++; W.hit++; if(!d.ok){ (d.wait||[]).slice(0,3).forEach(w=>tfWhy(id,w)); if(!(SET.flow!=='strict'&&d.g&&gateWaiver(d.g).ok)) return; W.softPass=(W.softPass||0)+1; } else{ DIAG.tfGate++; W.pass++; } tryConfirmTf(rec,dir,id,sc,false); }); }finally{ TFCUR=null; }
 }
 /* why setups did not become signals, per timeframe: the first blocking reasons (numbers masked so that the same reason is counted together) */
 function tfWhyBox(id){ return DIAG.tfBy[id]||(DIAG.tfBy[id]={scan:0,hit:0,pass:0,issued:0,why:{}}); }
-function tfWhy(id,txt){ const W=tfWhyBox(id), k=String(txt||'').replace(/\d+(\.\d+)?/g,'#').replace(/\s+/g,' ').slice(0,90); if(!k) return; if(!(k in W.why)&&Object.keys(W.why).length>=40) return; W.why[k]=(W.why[k]||0)+1; }
+/* the market and side being judged right now (set around evalTf's gate loop and tryConfirmTf), so every "why not" reason is also kept ON THE COIN — the detail sheet answers "why no signal on this coin?" instead of the owner guessing */
+let TFCUR=null;
+function tfWhy(id,txt){ const W=tfWhyBox(id), k=String(txt||'').replace(/\d+(\.\d+)?/g,'#').replace(/\s+/g,' ').slice(0,90); if(!k) return;
+  if(TFCUR&&TFCUR.rec){ try{ const b=TFCUR.rec.blk||(TFCUR.rec.blk={}), key=id+(TFCUR.dir>0?'L':'S'), now=nowSec(), o=b[key]; if(o&&o.t===now){ if(o.list.length<3&&o.list.indexOf(String(txt).slice(0,160))<0) o.list.push(String(txt).slice(0,160)); } else b[key]={t:now,list:[String(txt).slice(0,160)]}; }catch(e){} } if(!(k in W.why)&&Object.keys(W.why).length>=40) return; W.why[k]=(W.why[k]||0)+1; }
 /* the engine's reading of a signal: what is happening → what is expected → what would prove it wrong → what BTC / the closest-moving coins do → what the same setup did earlier on this coin (see mi_mind.js) */
 function buildMind(rec,dir,tf,deep,top,sig,hc){
   let peer=null, own=null;
@@ -7277,7 +7443,8 @@ function shieldOf(rec,dir){
   const raw=rec.htfRaw||{}, d1=raw['1d']&&raw['1d'].bars, r15=raw['15m']&&raw['15m'].bars, mx=rec.venue==='F'&&MK.deep.get(rec.sym)?buildExtra(rec,rec.ev):null;
   return shieldFor({cat:rec.cat||'crypto',q24:rec.q24||0,volRank:rec.volRank||0,day:d1||null,ageDays:rec.ageDays,fund:rec.fund,man:rec.ev&&rec.ev.man,deriv:mx&&mx.deriv,nowS:nowSec(),b1:rec.bars,raw15:r15||null,dir});
 }
-function tryConfirmTf(rec,dir,id,sc,again){
+function tryConfirmTf(rec,dir,id,sc,again){ const prev=TFCUR; TFCUR={rec,dir}; try{ return tryConfirmTf0(rec,dir,id,sc,again); }finally{ TFCUR=prev; } }
+function tryConfirmTf0(rec,dir,id,sc,again){
   const bars=rec.bars, L=bars.length-1; if(!sc||!sc.ok||!L||!rec.tfT||rec.tfT[id]!==sc.t) return;
   const pk=TFSIG.key[id], P=PRESETS[pk], ctx=ctxFor(rec), t=bars[L].t+60, px=bars[L].c, h=rec.htf&&rec.htf.ok?rec.htf:null;
   const top0=sc.dirs[dir]&&sc.dirs[dir].top, fake={score:top0?Math.round(top0.strength*100):0,label:top0?top0.setup:''};
@@ -7305,6 +7472,8 @@ function tryConfirmTf(rec,dir,id,sc,again){
   const fa=advFor(sc.ev,dir,ctx,hc,px);
   if(P.advTier&&fa&&TIER_RANK[fa.tier]<TIER_RANK[P.advTier]){
     if(open&&fa.tier==='WEAK'){ if(!miss.length) miss.push('institutional conviction is weak once the higher timeframes are included'); }
+    else if(open&&fa.tier==='VETOED'&&chopOnly(fa)&&top0&&isReversalSetup(top0)){ DIAG.tierChop=(DIAG.tierChop||0)+1; miss.push('the institutional read is vetoed only by a ranging / choppy market — a reversal model starts from a range and the regime read lags the shift'); }
+    else if(open&&fa.tier==='VETOED'&&top0&&top0.id==='E70'&&top0.meta&&top0.meta.turn){ DIAG.tierZone=(DIAG.tierZone||0)+1; miss.push('the higher timeframes veto the institutional read — a pull toward an unabsorbed zone is a counter-move by design'); }
     else{ DIAG.tierBlock=(DIAG.tierBlock||0)+1; tfWhy(id,'conviction below the preset once higher timeframes are included'); held('tier','conviction '+fa.tier); suppress(rec,dir,fake,id+' conviction is '+tierName(fa.tier)+' once the higher timeframes are included (needs '+tierName(P.advTier)+')'); return; }
   }
   const sig=makeSignal(rec.sym,Object.assign({},sc.ev,{deep}),dir,g,bars,L,ctx,pk); sig.src='live'; sig.venue=rec.venue; sig.exch=rec.venue==='B'?'BYBIT':'BINANCE'; if(rec.noFlow) sig.noFlow=true; sig.htfTag=hc.align; sig.htf=hc; sig.tfT=sc.t; sig.prio=prioTag(rec,dir);
@@ -7339,6 +7508,12 @@ function tryConfirmTf(rec,dir,id,sc,again){
   /* the setup story (mi_story.js): is the case complete — raid, shift, array, higher timeframes, flow, targets, timing?  A ranking; with SET.storyMin > 0 an incomplete story is kept out (and followed as a shadow in the audit) */
   { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
     if(SET.storyMin>0&&sig.story&&sig.story.score!=null&&sig.story.score<SET.storyMin){ DIAG.storyLow=(DIAG.storyLow||0)+1; tfWhy(id,'the setup story is incomplete'); held('story','story '+sig.story.score+' ('+sig.story.tier+')',sig); suppress(rec,dir,fake,id+' setup: '+sig.story.tier.toLowerCase()+' ('+sig.story.score+'/100)'+(sig.story.missing.length?' — missing: '+sig.story.missing.join(', '):'')+' — below your minimum of '+SET.storyMin); return; } }
+  /* RAID FIRST (SET.hunt 'wait', default): an unraided liquidity pool inside the stop range draws the market to it before it moves on — a trade taken before that raid is the one whose stop gets hit, however far the stop is put.  So the signal is HELD until the pool has been taken
+     (audit group "raid" follows what it would have done); once a significant raid in the trade's direction is in, the plan's stop already sits beyond that raid's wick and the signal says so.  'widen' = the older way (push the stop beyond the pool); false = neither. */
+  { const hm=SET.hunt===false?false:SET.hunt==='widen'?'widen':'wait', pe=sig.plan&&sig.plan.pend, trp=sig.plan&&sig.plan.trap;
+    if(hm==='wait'&&pe){ const why='an unraided liquidity pool ('+pe.pool+', '+pe.atr.toFixed(1)+' ATR '+(dir>0?'below':'above')+' the entry) sits inside the stop range — the market is drawn to it first; the entry waits until it is taken, then the stop goes beyond the raid wick';
+      DIAG.raidWait=(DIAG.raidWait||0)+1; tfWhy(id,'raid first: unraided liquidity inside the stop range'); held('raid',why,sig); suppress(rec,dir,fake,id+' — raid first: '+why); return; }
+    if(hm==='wait'&&trp){ DIAG.raidTrap=(DIAG.raidTrap||0)+1; sig.trap={wick:trp.wick,age:trp.age,txt:trp.txt}; sig.gates.push({ok:true,txt:'Entry after the raid: '+(dir>0?'sell-side':'buy-side')+' liquidity ('+trp.txt+') was taken '+trp.age+' candle'+(trp.age===1?'':'s')+' ago — the stop sits beyond its wick at '+pf(sig.plan.sl)}); } }
   /* THE MANIPULATION SHIELD (mi_manip.js): who this coin is (tier, own pump record), where its fast leg stands (running / climax / topping / broken), the market's hours.  'tag' only writes it on the signal; 'guard' (default) also holds
      the trades that fight a running pump or buy into a distribution (audit group "shield") and turns the milder warnings into class-B notes; 'strict' holds more.  The size multiplier applies in every mode but 'tag'. */
   { const sm=SET.shield||'guard'; let sh=null; if(sm!=='off'){ try{ sh=shieldOf(rec,dir); if(sh){ sig.shield=shieldCompact(sh,dir); if(sm!=='tag') sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*sh.mul*20)/20); } }catch(e){ ERR++; MK.lastErr=e; sh=null; } }
@@ -7349,8 +7524,10 @@ function tryConfirmTf(rec,dir,id,sc,again){
      parent's range / in a supporting zone), which is issued as class B at half size.  'strict' also holds the "partly against" ones and allows no exception.  Independent of the signal-flow setting. */
   { const sm=SET.structure||'first'; let pc=null; if(sm!=='off'){ try{ pc=parentCheck(h,dir,id,{story:sig.story,shieldLevel:sig.shield&&sig.shield.level}); sig.parent=parentCompact(pc); }catch(e){ ERR++; MK.lastErr=e; pc=null; } }
     if(pc){ DIAG.structSeen=(DIAG.structSeen||0)+1;
+      const zp=!!(sig.eng&&sig.eng.id==='E70'&&sig.eng.meta&&sig.eng.meta.turn); if(zp) sig.zonePull=true;     /* a pull toward an unabsorbed lone-candle zone, triggered by its turn candle: a counter-move by design, its target is the zone */
       if(pc.conflict||(pc.partly&&sm==='strict')){
-        if(pc.conflict&&sm!=='strict'&&pc.exception&&pc.exception.ok){ DIAG.structRev=(DIAG.structRev||0)+1; sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*.5*20)/20); sig.reversal=true; toClassB(sig,id,['a reversal against the structure above — '+pc.exception.txt]); }
+        if(pc.conflict&&sm!=='strict'&&zp&&!(pc.exception&&pc.exception.ok)){ DIAG.structZone=(DIAG.structZone||0)+1; sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*.5*20)/20); sig.reversal=true; toClassB(sig,id,['a pull toward an unabsorbed zone against the structure above ('+pc.txt+') — the target is the zone, not a change of trend']); }
+        else if(pc.conflict&&sm!=='strict'&&pc.exception&&pc.exception.ok){ DIAG.structRev=(DIAG.structRev||0)+1; sig.sizeMul=Math.max(.2,Math.round((sig.sizeMul||1)*.5*20)/20); sig.reversal=true; toClassB(sig,id,['a reversal against the structure above — '+pc.exception.txt]); }
         else{ DIAG.structBlock=(DIAG.structBlock||0)+1; tfWhy(id,'the structure of the timeframes above opposes the trade'); held('struct',pc.txt,sig); suppress(rec,dir,fake,id+' setup against the structure above — '+pc.txt+(pc.exception&&!pc.exception.ok?' ('+pc.exception.txt+')':'')); return; } }
       else if(pc.partly){ DIAG.structPartly=(DIAG.structPartly||0)+1; toClassB(sig,id,['the structure above is partly against it — '+pc.txt]); }
       else if(pc.state==='WITH') sig.gates.push({ok:true,txt:'Structure above agrees: '+pc.txt}); } }
@@ -7454,6 +7631,9 @@ function tryConfirm(rec,dir,again){
   try{ sig.mind=buildMind(rec,dir,'1m',deep,null,sig,hc); }catch(e){ ERR++; MK.lastErr=e; }
   { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
     if(SET.storyMin>0&&sig.story&&sig.story.score!=null&&sig.story.score<SET.storyMin){ DIAG.storyLow=(DIAG.storyLow||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','story','story '+sig.story.score); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,'the setup story is '+sig.story.tier.toLowerCase()+' ('+sig.story.score+'/100), below your minimum of '+SET.storyMin); return; } }
+  { const pe=sig.plan&&sig.plan.pend, trp=sig.plan&&sig.plan.trap, hm=SET.hunt===false?false:SET.hunt==='widen'?'widen':'wait';                        /* raid first — same rule as the timeframe path */
+    if(hm==='wait'&&pe){ DIAG.raidWait=(DIAG.raidWait||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','raid','unraided liquidity ('+pe.pool+') inside the stop range'); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,'raid first: unraided liquidity ('+pe.pool+') sits inside the stop range — the entry waits until it is taken'); return; }
+    if(hm==='wait'&&trp){ DIAG.raidTrap=(DIAG.raidTrap||0)+1; sig.trap={wick:trp.wick,age:trp.age,txt:trp.txt}; sig.gates.push({ok:true,txt:'Entry after the raid: liquidity ('+trp.txt+') was taken '+trp.age+' candle'+(trp.age===1?'':'s')+' ago — the stop sits beyond its wick at '+pf(sig.plan.sl)}); } }
   { const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,'1m','m1',x.miss[0]); }catch(e){ ERR++; MK.lastErr=e; } } return; } m1Note(sig); }
   emitSignal(sig,rec);
 }
@@ -7784,7 +7964,7 @@ function save(){
 }
 function saveBT(){ try{ localStorage.setItem(LS_BT,JSON.stringify(BT)); }catch(e){} }
 function loadAll(){
-  try{ const o=JSON.parse(localStorage.getItem(LS_KEY)||'null'); if(o){ Object.assign(SET,o.set||{}); applyScalp(SET.scalp); if(SET.tfsV!==5){ SET.tfs=['1m','3m','5m','15m','30m','1h','4h']; if(SET.tfsV==null||SET.tfsV<4){ if(SET.tf1Top===60||SET.tf1Top==null) SET.tf1Top=30; } SET.tfsV=5; } SET.tfs=Array.isArray(SET.tfs)?TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0):TFSIG.ids.slice(); if(!(SET.tfTop>=20)) SET.tfTop=150; if(o.reg) REG.load(o.reg); (o.supp||[]).forEach(x=>SUPP.push(x)); auditLoad(o.audit); } }catch(e){}
+  try{ const o=JSON.parse(localStorage.getItem(LS_KEY)||'null'); if(o){ Object.assign(SET,o.set||{}); applyScalp(SET.scalp); if((o.set||{}).huntV!==2){ if(SET.hunt!==false) SET.hunt='wait'; SET.huntV=2; } if(SET.tfsV!==5){ SET.tfs=['1m','3m','5m','15m','30m','1h','4h']; if(SET.tfsV==null||SET.tfsV<4){ if(SET.tf1Top===60||SET.tf1Top==null) SET.tf1Top=30; } SET.tfsV=5; } SET.tfs=Array.isArray(SET.tfs)?TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0):TFSIG.ids.slice(); if(!(SET.tfTop>=20)) SET.tfTop=150; if(o.reg) REG.load(o.reg); (o.supp||[]).forEach(x=>SUPP.push(x)); auditLoad(o.audit); } }catch(e){}
   try{ const b=JSON.parse(localStorage.getItem(LS_BT)||'null'); if(b&&b.trades){ BT.trades=b.trades; BT.alerts=b.alerts||[]; BT.at=b.at||0; BT.info=b.info||null; } }catch(e){}
   /* signals that were still open when the page was closed: the missed minutes are replayed from exchange history once data is loaded (see resumeOpen) */
 }
@@ -8117,6 +8297,10 @@ function shieldRow(s){
   const ses=h.sesTxt?'<i class="neg">'+esc(h.sesTxt)+'</i>':'', his=h.hist&&h.hist.lines&&h.hist.lines.length?'<em>'+esc(h.hist.lines[0])+'</em>':'';
   return '<div class="basis liq" title="'+esc((h.flags||[]).map(f=>f.txt).join(' · '))+'"><span>SHIELD</span><b>'+esc(h.tier)+' · risk '+lv+' ('+h.risk+')'+(h.mul<1?' · size ×'+h.mul:'')+'</b>'+(bad?'':'')+ph+v+ses+his+'</div>';
 }
+function raidRow(s){
+  const t=s.trap; if(!t) return '';
+  return '<div class="basis liq" title="raid first: the stop-liquidity near the entry was taken before this signal; the stop sits beyond the raid wick, not further away"><span>RAID</span><b>taken '+t.age+' candle'+(t.age===1?'':'s')+' ago · '+esc(t.txt||'')+'</b><em>stop beyond the wick '+esc(pf(t.wick))+'</em></div>';
+}
 function liqRow(s){
   const l=s.liq; if(!l||!l.parts||!l.parts.length) return '';
   const pos=l.parts.filter(p=>p.p>0).slice(0,2).map(p=>p.txt), neg=l.parts.filter(p=>p.p<0).slice(0,2).map(p=>p.txt), rest=l.parts.filter(p=>!(p.p>0)&&!(p.p<0)).slice(0,1).map(p=>p.txt);
@@ -8170,7 +8354,7 @@ function sigFull(s){
   const ev=s.events||[];
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(s.regime&&s.regime!=='UNKNOWN'?'<span class="badge regime">'+esc(s.regime.replace('_',' '))+'</span>':'')+(s.sess?'<span class="badge regime">'+esc(s.sess)+'</span>':'')+'<span class="badge htf-'+esc(s.htfTag||'UNKNOWN')+'">HTF '+esc(s.htfTag||'UNKNOWN')+'</span>'+(s.tier?'<span class="badge tier-C">'+esc(tierTxt(s.tier))+' liquidity</span>':'')+'</div>'+
-    (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+liqRow(s)+microRow(s))+
+    (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+raidRow(s)+liqRow(s)+microRow(s))+
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
@@ -8254,7 +8438,7 @@ function renderSettings(){
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
     '<label class="note">Structure first — a trade must follow the structure of the timeframes ABOVE the one it is taken on (a 15m signal looks at the 1h and 4h, a 5m signal at the 15m, 1h and 4h …). Against it the signal is not issued; only a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the bigger range) is issued, as class B at half size. Every kept-out setup is followed in the Performance audit, so you can see whether the rule pays</label>'+o('structure',[['first','On — against the structure above = not issued (default)'],['strict','Strict — also drop “partly against”, no reversal exception'],['off','Off — the old behaviour (a note only)']])+
     '<label class="note">Manipulation shield — who the coin is (volume rank, its own pump / dump record), where its fast leg stands (running, climax, topping, broken) and the market\'s hours. It never promises a win: it keeps you out of the worst spots (a short into a running pump, a long into a distribution) and reduces the size on risky coins</label>'+o('shield',[['guard','Guard — hold fighting-the-pump trades, warn on the rest, reduce size (default)'],['strict','Strict — also hold “wait for confirmation” and extreme-risk coins'],['tag','Tag only — write it on the signal, change nothing'],['off','Off']])+
-    '<label class="note">Stop-hunt-safe stops — when a clear pool of stops sits just beyond the planned stop, the stop is placed beyond that pool (deeper on thin coins). The risk is sized from the final stop, so the position gets smaller, not the loss bigger</label>'+o('hunt',[['true','On (default)'],['false','Off — the stop stays where the engine put it']])+
+    '<label class="note">Stop hunts — pools of stops (equal lows / highs, swing points) pull the market to them. <b>Raid first</b> holds a signal while such a pool is still untouched inside its stop range, and enters only after the raid, with the stop beyond the raid wick — the stop is not pushed far away (a raid that goes further still hits it). <b>Widen</b> is the older way: the stop moves beyond the pool and the size shrinks</label>'+o('hunt',[['wait','Raid first — wait for the raid, then enter (default)'],['widen','Widen — put the stop beyond the pool'],['false','Off — the stop stays where the engine put it']])+
     '<label class="note">Cost check — a round trip costs a share of the price (assumed fees + slippage by liquidity tier). When the stop is so close that this is more than the chosen share of one R, the trade starts with its risk already spent and is not issued (kept-out setups are followed in the audit)</label>'+o('maxCostR',[[.35,'On — hold when costs are over 35% of the risk (default)'],[.25,'Stricter — over 25%'],[.5,'Looser — over 50%'],[0,'Off']])+
     '<label class="note">Minimum quality score — every setup gets a 0–100 rank from agreement of independent schools, conflicts, higher timeframes, unabsorbed zones, risk and timing (a rank, not a probability). Setups below it are not issued and are listed under “not issued”</label>'+o('minQ',[[0,'Off — every setup that passes the gates (default)'],[40,'40 — drop only the weakest'],[55,'55 — Strong and Prime only'],[70,'70 — Prime only, very few signals']])+
     '<label class="note">Minimum setup story — every signal is checked for the seven links of an institutional setup (liquidity raid, structure shift, entry array, higher timeframes, order flow, targets, timing). Below the minimum a setup is not issued (it is listed under “not issued” and followed as a shadow trade in the Performance audit). A ranking, not a probability: leave it Off until the audit shows the gate pays</label>'+o('storyMin',[[0,'Off — every setup that passes the gates (default)'],[45,'45 — drop only the thin stories'],[62,'62 — Solid story or better (fewer, cleaner signals)'],[80,'80 — Complete story only (very few)']])+
@@ -8417,6 +8601,37 @@ function sideBlock(r,L){
   gates='<ul class="ev">'+gg.gates.map(x=>'<li class="'+(x.ok?'ok':'no')+'">'+esc(x.txt)+'</li>').join('')+'</ul>';
   return '<div class="panel"><div class="ph"><h2>'+(L?'PUMP / LONG SIDE':'DUMP / SHORT SIDE')+'</h2><span class="sub">'+chip(sc.stage,L)+' '+esc(sc.label||'')+'</span></div><div class="pb"><div style="margin-bottom:10px"><b class="mono" style="font-size:22px">'+Math.round(sc.score)+'</b><span class="mut"> / 100 evidence · '+sc.fams+' families agree</span>'+(sc.pen.length?'<div class="note">'+sc.pen.map(esc).join(' · ')+'</div>':'')+'</div>'+famBlock(sc,L)+'<details style="margin-top:10px"><summary class="mut" style="cursor:pointer">Confirmation gates ('+SET.preset.toLowerCase()+' preset) — '+(gg.ok?'<b class="up">all passed</b>':'<b class="amb">'+gg.gates.filter(x=>!x.ok).length+' not passed</b>')+'</summary>'+gates+'</details></div></div>';
 }
+/* WHY NO SIGNAL?  Per timeframe and side: the engine setup the scan found (even when it never became a signal) and the reasons it stopped, with their age — so a quiet coin is explained by the engine itself, not guessed at.  Read-only: it changes no decision. */
+function whyBlock(r){
+  try{
+    const ids=TFSIG.ids.filter(id=>(r.tfEv&&r.tfEv[id])||(r.blk&&(r.blk[id+'L']||r.blk[id+'S']))), now=nowSec();
+    const ago=t=>{ const m=Math.max(0,Math.round((now-t)/60)); return m<1?'just now':m<90?m+' min ago':Math.round(m/60)+' h ago'; };
+    const cell=(id,d)=>{ const ev=r.tfEv&&r.tfEv[id]; if(!ev) return '<span class="mut">not scanned yet</span>'; if(!ev.ok) return '<span class="mut">'+esc(String(ev.reason||'').slice(0,70))+'</span>';
+      const x=ev.dirs&&ev.dirs[d]; return x&&x.top?'<b>'+esc(x.top.id)+'</b> · '+esc(String(x.top.setup||'').slice(0,40))+' <span class="mono">'+Math.round(x.top.strength*100)+'</span>'+(x.forming?' <span class="mut">(still forming)</span>':''):'<span class="mut">no engine setup</span>'; };
+    const blk=(id,d)=>{ const b=r.blk&&r.blk[id+(d>0?'L':'S')]; return b?'<div class="mut" style="font-size:11px;margin-top:2px">'+b.list.map(esc).join('<br>')+' · '+ago(b.t)+'</div>':''; };
+    const px=r.bars&&r.bars.length?r.bars[r.bars.length-1].c:0; let lone=''; try{ if(r.lone&&px){ const b=loneBoard(r.lone,px); lone='Unabsorbed lone-candle zones: <b>'+b.clusters.length+'</b> active on '+b.n+' timeframe'+(b.n===1?'':'s')+'.'; } }catch(e){}
+    let mk=''; try{ const cat=r.cat||'crypto'; if(cat!=='crypto'){ const ss=sessionState(cat,now); mk='Market: <b>'+esc(CAT_NAME[cat]||cat)+'</b> · '+(ss.state==='24H'?'24h':'underlying '+esc(ss.state.toLowerCase())+(ss.txt?' — '+esc(ss.txt):''))+'. '; } }catch(e){}
+    const body=ids.length?'<div class="tw"><table class="t"><tr><th>TF</th><th>LONG — engine setup · why it stopped</th><th>SHORT — engine setup · why it stopped</th></tr>'+ids.map(id=>'<tr><td><b>'+id+'</b></td><td>'+cell(id,1)+blk(id,1)+'</td><td>'+cell(id,-1)+blk(id,-1)+'</td></tr>').join('')+'</table></div>':'<div class="note">This market has not been judged on the signal timeframes yet.</div>';
+    return '<div class="panel"><div class="ph"><h2>WHY NO SIGNAL?</h2><span class="sub">what each timeframe saw, and what stopped it</span></div><div class="pb">'+(mk||lone?'<div class="note" style="margin-bottom:8px">'+mk+lone+'</div>':'')+body+'<div class="note" style="margin-top:8px">The reasons are the gate that stopped the setup at its last look (newest first, with age). A setup that is not listed was never seen by any engine on that timeframe. Costs, structure above, the manipulation shield and the raid-first rule appear here by name.</div></div></div>';
+  }catch(e){ return ''; }
+}
+/* MARKET READ (Apex): the phase, the last raid / shift, the zone book, the nearest draws on liquidity and which named model price is following — rule-based, from the engines' own output.  Read-only: it changes no decision, and it is NOT a forecast. */
+function apexBlock(r){
+  try{
+    const d=r.ev&&r.ev.deep, rep=d&&d.rep, F=rep&&rep.F; if(!F||typeof apexRead!=='function') return '';
+    const ar=apexRead(F,rep.t,r.last); if(!ar) return ''; const row=(k,v)=>'<tr><td class="mut">'+k+'</td><td>'+v+'</td></tr>', o=[];
+    const zt=z=>(z.dir>0?'bullish ':'bearish ')+(z.kind==='FVG'?'gap':'order block')+' '+pf(z.bot)+' – '+pf(z.top)+(z.inside?' <b>(price is inside)</b>':' ('+Math.abs(z.dist).toFixed(1)+' ATR '+(z.dist>0?'above':'below')+')');
+    o.push(row('Phase','<b>'+esc(ar.phase)+'</b> · '+esc(ar.ptxt)));
+    if(ar.follow){ const f=ar.follow; o.push(row('Model price is following','<b class="'+(f.dir>0?'up':'dn')+'">'+esc(f.model)+'</b> · '+(f.dir>0?'long':'short')+' · '+(f.stage==='CONFIRMED'?'confirmed (entry answered)':'<span class="amb">developing — waiting for the return to the zone</span>')+' · engine '+esc(f.id)+' '+Math.round(f.strength*100)+(f.also&&f.also.length?'<br><span class="mut">also fits: '+f.also.map(esc).join(' · ')+'</span>':''))); }
+    else o.push(row('Model price is following','<span class="mut">no complete raid → shift → zone sequence right now</span>'));
+    if(ar.raid||ar.shift) o.push(row('Last raid · last shift',(ar.raid?(ar.raid.dir>0?'sell-side':'buy-side')+' liquidity ('+esc(KIND_TXT[ar.raid.kind]||'level')+' '+pf(ar.raid.lvl)+') raided '+ar.raid.age+' candles ago':'<span class="mut">no raid in the last 30 candles</span>')+'<br>'+(ar.shift?esc(ar.shift.kind)+' '+(ar.shift.dir>0?'up':'down')+' '+ar.shift.age+' candles ago':'<span class="mut">no shift of structure yet</span>')));
+    if(ar.pd!=null) o.push(row('Range position',ar.pd+'% of the dealing range ('+(ar.pd>=50?'premium':'discount')+')'));
+    if(ar.zones.above.length||ar.zones.below.length) o.push(row('Live zones',(ar.zones.above.length?'above: '+ar.zones.above.map(zt).join('; '):'')+(ar.zones.above.length&&ar.zones.below.length?'<br>':'')+(ar.zones.below.length?'below: '+ar.zones.below.map(zt).join('; '):'')));
+    o.push(row('Nearest liquidity',(ar.draw.up?'above: '+esc(ar.draw.up):'above: <span class="mut">none in range</span>')+'<br>'+(ar.draw.dn?'below: '+esc(ar.draw.dn):'below: <span class="mut">none in range</span>')));
+    o.push(row('Reading','bias '+(ar.bias>0?'+':'')+ar.bias+' — '+esc(ar.scenario)));
+    return '<div class="panel"><div class="ph"><h2>MARKET READ</h2><span class="sub">Apex · which model price is following</span></div><div class="pb tw"><table class="t">'+o.join('')+'</table><div class="note" style="margin-top:8px">Rule-based reading of the candles, not a forecast. It states what is in place and what would make the idea wrong; the signals and the Stats tab measure whether it pays.</div></div></div>';
+  }catch(e){ return ''; }
+}
 function deepBlock(r){
   const e=r.ev, d=e.deep||{}, ex=r.st.extra||{}, o=[];
   const row=(k,v)=>'<tr><td class="mut">'+k+'</td><td>'+v+'</td></tr>';
@@ -8445,6 +8660,8 @@ function renderDetail(){
   const L=e.up.score>=e.dn.score;
   if(r.noFlow) h+='<div class="panel"><div class="ph"><h2>BYBIT MARKET — ENGINES ONLY</h2></div><div class="pb"><div class="note">Bybit candles carry no taker-buy volume or trade count, so <b>order-flow evidence is not available</b> for this coin. The momentum pump/dump stage model is switched off here, and signals can only come from the candle engines (see the Engines tab and the engine badge on the signal). Order book, open interest and trade tape are not fetched for this venue. Nothing is estimated or filled in.</div></div></div>'+deepBlock(r);
   else h+='<div class="grid g2">'+sideBlock(r,L)+sideBlock(r,!L)+'</div>'+deepBlock(r);
+  h+=apexBlock(r);
+  h+=whyBlock(r);
   h+='<div class="panel"><div class="ph"><h2>RAW MEASUREMENTS</h2></div><div class="pb tw"><table class="t"><tr><td class="mut">Volume vs normal (1m / 3m / 5m)</td><td>×'+e.M.rv1.toFixed(1)+' / ×'+e.M.rv3.toFixed(1)+' / ×'+e.M.rv5.toFixed(1)+'</td><td class="mut">Normal volume / minute</td><td>'+money(e.M.B)+'</td></tr><tr><td class="mut">Move 5m / 15m / 60m</td><td>'+pc(e.M.up.ret5,2)+' / '+pc(e.M.up.ret15,2)+' / '+pc(e.M.up.ret60,2)+'</td><td class="mut">15m move in σ</td><td>'+e.M.up.z15.toFixed(1)+'</td></tr><tr><td class="mut">Aggressive buys (5m)</td><td>'+Math.round(e.M.up.bs5*100)+'%</td><td class="mut">Liquidity tier</td><td>'+esc(e.M.tier)+'</td></tr></table></div></div>';
   setHTML('dtBody',h);
 }
@@ -8495,6 +8712,7 @@ function structPerfBlock(live){
   let o='';
   const pT=ok.filter(t=>t.parent); if(pT.length) o+=h('By structure above the timeframe','WITH = the bigger timeframes agree · PARTLY = one opposes · MIXED / UNKNOWN = nothing clear')+perfTable(groupPerf(pT,t=>t.parent),k=>({WITH:'Structure above agrees',PARTLY:'Partly against (class B)',MIXED:'Mixed',UNKNOWN:'Not known yet',AGAINST:'Against (reversal with proof)'}[k]||k));
   const rT=ok.filter(t=>t.rev); if(rT.length) o+=h('Reversals against the structure','a swept pool + a structure shift, half size')+perfTable(groupPerf(rT,()=>'reversal'),()=> 'Reversal with proof');
+  const raT=ok.filter(t=>t.raid!=null); if(raT.some(t=>t.raid)) o+=h('Entry after the raid','the stop-liquidity had been taken before the entry, the stop sits beyond the raid wick — against the signals without such a raid')+perfTable(groupPerf(raT,t=>t.raid?'after':'none'),k=>k==='after'?'Entered after a raid':'No raid in front of the entry')+'<div class="note" style="margin-top:6px">Read this only with about 20 closed signals per row. Until then it is an idea being measured, not a result.</div>';
   const sT=ok.filter(t=>t.shLvl); if(sT.length) o+=h('By manipulation level','the coin\'s risk when the signal was issued')+perfTable(groupPerf(sT,t=>t.shLvl),k=>k)+h('By pump / dump phase','where the coin\'s fast leg stood')+perfTable(groupPerf(sT.filter(t=>t.shPh),t=>t.shPh),k=>k);
   const ps=postStats(live.filter(t=>t.post)); 
   if(ps.n||ps.pending){ o+=h('After the stop','every stop-out is followed for its hold time: did price come back? — this tells a hunted stop from a wrong idea');
