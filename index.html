@@ -348,7 +348,7 @@ body{background:
   <div class="main">
     <header class="top">
       <h1 id="viewTitle">LIVE SIGNALS</h1><span class="sp"></span>
-      <span class="tag build" id="hBuild" title="Which version of the app this file is">v18</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
+      <span class="tag build" id="hBuild" title="Which version of the app this file is">v19</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
       <span class="pill" id="statusPill"><span class="dot" id="dStatus"></span><b id="tStatus">STARTING</b></span>
     </header>
     <div class="ticker"><div class="ticker-inner" id="tickerInner"></div></div>
@@ -6404,6 +6404,113 @@ function shieldLevelBucket(c){ return c&&c.level?c.level:null; }
 function shieldPhaseBucket(c){ if(!c) return null; const v=c.v; return v?(v.against?'against the '+(c.phase&&c.phase.kind||'leg')+' · ':'with the '+(c.phase&&c.phase.kind||'leg')+' · ')+v.k:'no fast leg'; }
 if(typeof module!=='undefined') module.exports={SH,SH_PH,SH_TIER_NAME,SH_HUNT_MUL,shieldTier,shieldHuntMul,coinHistory,agg15,phaseBars,legPhase,phaseVerdict,usDst,sessionState,shieldFor,shieldGate,shieldCompact,shieldLevelBucket,shieldPhaseBucket};
 
+/* ===== src/engine/mi_edge.js ===== */
+/* ================================================================
+   EDGE STUDY (pure — no DOM, no network, no clock of its own)
+   The question every trader argues about — "after a liquidity raid, does price turn or keep going?" — has an answer that differs by market, timeframe and mood of the day.
+   Instead of assuming it, the engine MEASURES it, on the candles it already holds for every market it scans, and acts on what it measures.
+
+   One event = a setup ingredient the engine trades on, found by the same feature pass the engines use (causal: only candles up to the event):
+     raid    a pool of liquidity was swept and price closed back inside        expected move: the reversal   (F.sweeps)
+     rshift  …and structure shifted the same way within 12 candles            expected move: the reversal   (the Apex / ICT 2022 ingredient)
+     take    a pool was taken with a body / volume (a breakout)                expected move: continuation  (F.brks)
+     bos     break of structure                                                expected move: continuation   (F.struct)
+     choch   change of character                                               expected move: the new trend  (F.struct)
+     base    every candle, both directions — the market's own drift (what ANY entry would have done)
+   Outcome = a race from the event candle's close: +1 ATR in the expected direction before -1 ATR against it, within 12 candles.  Both in one candle, or neither → no result (not counted).
+   Events are grouped by timeframe group (s = 3m/5m, m = 15m/30m, h = 1h and slower), by the structure trend at the event (w = with it, a = against it, f = none) and by direction.
+   A group answers "worked" only when its 90 % Wilson interval lies completely above 50 % ("works") or below 50 % ("against"); with fewer than 40 results it says "unknown".  A race that is a coin flip
+   scores 50 %, so a verdict is a difference from chance, with its sample size shown — never a prediction and never a promise.
+   Only the last EDGE.hours hours count (the market's mood changes), kept as hourly counters so memory stays small.  Nothing is stored between sessions: the history that is downloaded at start-up is studied again.
+   What the engine does with it (runtime.js): a raid-based signal whose group is proven "against" is held back (audit group "edge"); everything else is untouched.  Switch: SET.edge = 'auto' | 'off'.
+   ================================================================ */
+const EDGE={win:12,bar:1,minN:40,hours:72,z:1.645,de:2,warm:40,tfg:{'1m':'s','3m':'s','5m':'s','15m':'m','30m':'m','1h':'h','2h':'h','4h':'h','6h':'h','12h':'h','1d':'h'},
+  types:['raid','rshift','take','bos','choch','base'],
+  txt:{raid:'Liquidity raid → reversal',rshift:'Raid + structure shift → reversal',take:'Breakout through a level → continuation',bos:'Break of structure → continuation',choch:'Change of character → new trend',base:'Any entry (market drift)'},
+  gtxt:{s:'3m · 5m',m:'15m · 30m',h:'1h and slower'},atxt:{w:'with the trend',a:'against the trend',f:'no clear trend'}};
+function edgeNew(){ return {c:{},last:{},dc:{},seen:0,none:0,cnt:0}; }
+const EDGE_ST=edgeNew();
+function edgeTfg(id){ return EDGE.tfg[id]||'h'; }
+/* structure trend of the timeframe at candle i, seen from a trade in direction dir: w with it, a against it, f no clear trend */
+function edgeAlign(F,i,dir){ const tr=F&&F.trend?F.trend[i]:0; return !tr?'f':(tr===dir?'w':'a'); }
+/* the race from the close of candle i: 1 = +1 ATR in dir came first, 0 = -1 ATR came first, -1 = neither / both in one candle, null = the window is not complete yet (or no ATR) */
+function edgeRace(F,i,dir,o){
+  const win=(o&&o.win)||EDGE.win, bar=(o&&o.bar)||EDGE.bar, n=F.n, a=F.atr[i]; if(!(a>0)||i+win>n-1) return null;
+  const e=F.C[i], up=e+dir*bar*a, dn=e-dir*bar*a;
+  for(let j=i+1;j<=i+win;j++){
+    const hu=dir>0?F.H[j]>=up:F.L[j]<=up, hd=dir>0?F.L[j]<=dn:F.H[j]>=dn;
+    if(hu&&hd) return -1; if(hu) return 1; if(hd) return 0;
+  }
+  return -1;
+}
+/* every event of the feature pass, newest included; i = the candle on which the event is complete */
+function edgeEvents(F){
+  const out=[], n=F.n, st=F.struct||[];
+  (F.sweeps||[]).forEach(e=>{
+    out.push({k:'raid',i:e.i,dir:e.dir});
+    for(let q=0;q<st.length;q++){ const s=st[q]; if(s.i<=e.i) continue; if(s.i>e.i+12) break; if(s.dir===e.dir){ out.push({k:'rshift',i:s.i,dir:e.dir}); break; } }
+  });
+  (F.brks||[]).forEach(e=>out.push({k:'take',i:e.i,dir:e.dir}));
+  st.forEach(s=>out.push({k:s.kind==='CHoCH'?'choch':'bos',i:s.i,dir:s.dir}));
+  return out;
+}
+function edgeKey(k,g,a,d){ return k+'|'+g+'|'+a+'|'+(d>0?'L':'S'); }
+function edgeAdd(S,key,time,res){ const h=Math.floor(time/3600), L=S.c[key]||(S.c[key]={}), o=L[h]||(L[h]=[0,0]); if(res) o[0]++; else o[1]++; S.cnt++; }
+/* study one timeframe of one market.  Only events whose window is complete are scored, each one once (a pointer per market + timeframe); the candle array may grow at the end and be trimmed at the start. */
+function edgeObserve(S,sym,id,F,nowS){
+  if(!S||!F||!F.n||!F.atr) return 0;
+  const lim=F.n-1-EDGE.win; if(lim<EDGE.warm) return 0;
+  const pk=sym+'|'+id, g=edgeTfg(id), from=S.last[pk]==null?-Infinity:S.last[pk], T=i=>F.c[i].time, lo=nowS-EDGE.hours*3600, tLim=T(lim), dt=Math.max(1,F.c[1].time-F.c[0].time), gap=EDGE.win*dt; let did=0;
+  if(tLim<=from) return 0;
+  /* one result per kind of event and direction per race window: events that overlap in time share the same future, so counting them all would overstate the evidence */
+  const score=(k,i,dir)=>{ const t=T(i); if(t<=from||t>tLim||t<lo||i<EDGE.warm||i>lim) return; const dk=pk+'|'+k+'|'+dir, lt=S.dc[dk]; if(lt!=null&&t-lt<gap) return;
+    const r=edgeRace(F,i,dir); if(r==null) return; S.dc[dk]=t; if(r<0){ S.none++; return; } edgeAdd(S,edgeKey(k,g,edgeAlign(F,i,dir),dir),t,r); did++; };
+  edgeEvents(F).sort((x,y)=>x.i-y.i).forEach(e=>score(e.k,e.i,e.dir));
+  for(let i=EDGE.warm;i<=lim;i++){ const t=T(i); if(t<=from||t<lo) continue; score('base',i,1); score('base',i,-1); }       /* the market's own drift: both directions, one candle per race window */
+  S.last[pk]=tLim; S.seen++; if(S.seen%200===0) edgePrune(S,nowS); return did;
+}
+function edgePrune(S,nowS){ const h0=Math.floor((nowS-EDGE.hours*3600)/3600); Object.keys(S.c).forEach(k=>{ const L=S.c[k]; Object.keys(L).forEach(h=>{ if(+h<h0) delete L[h]; }); if(!Object.keys(L).length) delete S.c[k]; }); }
+function edgeWilson(w,n,z){ if(!(n>0)) return {lo:0,hi:1}; const p=w/n, z2=z*z, d=1+z2/n, c=(p+z2/(2*n))/d, h=z*Math.sqrt(p*(1-p)/n+z2/(4*n*n))/d; return {lo:Math.max(0,c-h),hi:Math.min(1,c+h)}; }
+/* results of every group that matches q = {k,g?,a?,d?} (an omitted part matches all) inside the time window */
+function edgeSum(S,q,nowS){
+  const h0=Math.floor((nowS-EDGE.hours*3600)/3600); let w=0,l=0;
+  Object.keys(S.c).forEach(key=>{ const p=key.split('|'); if(p[0]!==q.k||(q.g&&p[1]!==q.g)||(q.a&&p[2]!==q.a)||(q.d!=null&&p[3]!==(q.d>0?'L':'S'))) return; const L=S.c[key]; for(const h in L){ if(+h>=h0){ w+=L[h][0]; l+=L[h][1]; } } });
+  return {w,l,n:w+l};
+}
+/* the verdict of one group; z = 1.645 (90 %) by default */
+function edgeVerdict(w,l,o){
+  const n=w+l, z=(o&&o.z)||EDGE.z, minN=(o&&o.minN)||EDGE.minN, de=(o&&o.de)||EDGE.de, p=n?w/n:null, ci=edgeWilson(w/de,n/de,z);       /* events of different markets move together: the interval is computed as if there were n / 2 results */
+  return {n,w,l,p,lo:ci.lo,hi:ci.hi,verdict:n<minN?'unknown':ci.hi<.5?'against':ci.lo>.5?'works':'unclear'};
+}
+/* the answer for one setup: the most specific group that has enough results (trend + direction → trend → direction → timeframe group); 'unknown' when none has */
+function edgeStat(S,q,nowS,o){
+  const tries=[{k:q.k,g:q.g,a:q.a,d:q.d},{k:q.k,g:q.g,a:q.a},{k:q.k,g:q.g,d:q.d},{k:q.k,g:q.g}], minN=(o&&o.minN)||EDGE.minN; let last=null;
+  for(const t of tries){ const s=edgeSum(S,t,nowS), v=Object.assign(edgeVerdict(s.w,s.l,o),{q:t}); last=v; if(s.n>=minN) return v; }
+  return last;
+}
+/* the raid a signal rests on: the newest sweep in the signal's own direction inside the last 12 candles of the timeframe, and the group it belongs to.  null = the signal does not rest on a raid. */
+function edgeCtx(F,t,dir,id){
+  if(!F||!F.sweeps) return null; let e=null; for(let q=F.sweeps.length-1;q>=0;q--){ const s=F.sweeps[q]; if(s.i>t) continue; if(t-s.i>12) break; if(s.dir===dir){ e=s; break; } }
+  if(!e) return null; let sh=null; for(const s of (F.struct||[])){ if(s.i<=e.i) continue; if(s.i>Math.min(t,e.i+12)) break; if(s.dir===dir){ sh=s; break; } }
+  const i=sh?sh.i:e.i; return {k:sh?'rshift':'raid',g:edgeTfg(id),a:edgeAlign(F,i,dir),d:dir,i,raidI:e.i};
+}
+/* the hold decision for a raid-based signal: held only when its group is PROVEN against (90 % interval entirely below 50 %) */
+function edgeGate(S,F,t,dir,id,nowS){
+  const c=edgeCtx(F,t,dir,id); if(!c) return {hold:false,ctx:null,stat:null};
+  const st=edgeStat(S,{k:c.k,g:c.g,a:c.a,d:c.d},nowS), hold=st.verdict==='against';
+  const where=EDGE.gtxt[c.g]+(st.q&&st.q.a?' · '+EDGE.atxt[c.a]:'')+(st.q&&st.q.d!=null?' · '+(dir>0?'longs':'shorts'):'');
+  return {hold,ctx:c,stat:st,txt:hold?'measured on this market now: '+(c.k==='rshift'?'a raid followed by a structure shift':'a liquidity raid')+' ('+where+') moved the expected way first only '+Math.round(st.p*100)+'% of the time ('+st.w+' of '+st.n+') — the data says it fails here':'',
+    short:hold?'raids fail here ('+Math.round(st.p*100)+'% of '+st.n+')':''};
+}
+/* table for the Stats tab: one row per type and timeframe group, then (for raids) the trend / direction detail */
+function edgeBoard(S,nowS){
+  const rows=[]; EDGE.types.forEach(k=>['s','m','h'].forEach(g=>{ const s=edgeSum(S,{k,g},nowS); rows.push(Object.assign({k,g},edgeVerdict(s.w,s.l))); }));
+  const detail=[]; ['raid','rshift'].forEach(k=>['w','a','f'].forEach(a=>[1,-1].forEach(d=>{ const s=edgeSum(S,{k,a,d},nowS); if(s.n) detail.push(Object.assign({k,a,d},edgeVerdict(s.w,s.l))); })));
+  const base=[1,-1].map(d=>{ const s=edgeSum(S,{k:'base',d},nowS); return Object.assign({d},edgeVerdict(s.w,s.l)); });
+  return {rows,detail,base,seen:S.seen,none:S.none,hours:EDGE.hours};
+}
+if(typeof module!=='undefined') module.exports={EDGE,EDGE_ST,edgeNew,edgeKey,edgeTfg,edgeAlign,edgeRace,edgeEvents,edgeObserve,edgePrune,edgeWilson,edgeSum,edgeVerdict,edgeStat,edgeCtx,edgeGate,edgeBoard};
+
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
    SIGNAL REGISTRY · OUTCOME SIMULATION · CALIBRATION · PERFORMANCE (pure, no DOM)
@@ -6668,7 +6775,8 @@ const AUDIT_GROUPS={
   struct:'Structure above the timeframe opposed (structure first)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
   cost:'Stop too close — costs eat the risk',
   raid:'Raid first — unraided liquidity inside the stop range',
-  guard:'Accuracy guard — held back after a string of stop-losses'
+  guard:'Accuracy guard — held back after a string of stop-losses',
+  edge:'Measured edge — raids fail on this market right now'
 };
 /* sig: a signal-shaped object with a plan, or a function that builds one (called only when the shadow will really be recorded) */
 function auditAdd(sig,rec,dir,tf,grp,why){
@@ -7333,7 +7441,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={guard:'auto',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={guard:'auto',edge:'auto',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -7465,6 +7573,7 @@ function evalTf(rec,id){
   T[id]=tC; DIAG.tfScan++;
   const sc=tfScan(id,candles,bars,L,ctxFor(rec)); (rec.tfEv||(rec.tfEv={}))[id]=sc; if(!sc.ok) return; sc.at=now;
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F){ const lr=loneRecord(id,rp.F,rp.t,TFSIG.sec[id]); if(lr){ (rec.lone||(rec.lone={}))[id]=lr; GB.t=0; } } }catch(e){ ERR++; MK.lastErr=e; }   /* the unabsorbed-liquidity map reads the same features: no second pass over the candles */
+  try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F&&id!=='1m') edgeObserve(EDGE_ST,rec.sym,id,rp.F,now); }catch(e){ ERR++; MK.lastErr=e; }       /* the edge study (mi_edge.js): what did the market do after the raids / breaks it has already shown?  Read-only. */
   const W=tfWhyBox(id); W.scan++;
   try{ [1,-1].forEach(dir=>{ const d=sc.dirs[dir]; if(!d||d.forming) return; TFCUR={rec,dir}; DIAG.tfHit++; W.hit++; if(!d.ok){ (d.wait||[]).slice(0,3).forEach(w=>tfWhy(id,w)); if(!(SET.flow!=='strict'&&d.g&&gateWaiver(d.g).ok)) return; W.softPass=(W.softPass||0)+1; } else{ DIAG.tfGate++; W.pass++; } tryConfirmTf(rec,dir,id,sc,false); }); }finally{ TFCUR=null; }
 }
@@ -7525,6 +7634,13 @@ function toClassB(sig,id,msgs){
 function shieldOf(rec,dir){
   const raw=rec.htfRaw||{}, d1=raw['1d']&&raw['1d'].bars, r15=raw['15m']&&raw['15m'].bars, mx=rec.venue==='F'&&MK.deep.get(rec.sym)?buildExtra(rec,rec.ev):null;
   return shieldFor({cat:rec.cat||'crypto',q24:rec.q24||0,volRank:rec.volRank||0,day:d1||null,ageDays:rec.ageDays,fund:rec.fund,man:rec.ev&&rec.ev.man,deriv:mx&&mx.deriv,nowS:nowSec(),b1:rec.bars,raw15:r15||null,dir});
+}
+/* EDGE GATE (mi_edge.js): a signal that rests on a liquidity raid is held back when the engine's own measurement says raids FAIL on this market right now (its group's 90 % interval lies entirely below 50 %).
+   Unknown / unclear / works pass untouched.  The held setup is followed as a shadow trade (audit group "edge").  SET.edge = 'off' switches the hold off; the study itself always runs. */
+const EDGE_RAIDY=/raid|sweep|liquidity|stop.?hunt|turtle soup|spring|upthrust|judas|silver bullet|power of three|\bAMD\b|unicorn|2022/i;
+function edgeCheck(sc,dir,id,top){
+  try{ if(SET.edge==='off'||id==='1m') return null; const rp=sc&&sc.deep&&sc.deep.rep; if(!rp||!rp.F||!top) return null; if(!(isReversalSetup(top)||EDGE_RAIDY.test(String(top.setup||'')))) return null; return edgeGate(EDGE_ST,rp.F,rp.t,dir,id,nowSec()); }
+  catch(e){ ERR++; MK.lastErr=e; return null; }
 }
 /* ACCURACY GUARD (mi_guard.js): the engine's own live record decides how strict it is — after a string of stop-losses only class A (level 1), then a pause (level 2).  Cached for 5 seconds. */
 let GUARDC={at:0,gs:null};
@@ -7624,6 +7740,7 @@ function tryConfirmTf0(rec,dir,id,sc,again){
       if(mc>0&&cr>mc){ DIAG.costBlock=(DIAG.costBlock||0)+1; const why='the stop is only '+rk.toFixed(2)+'% away and a round trip costs about '+costFor(sig.tier).toFixed(2)+'% — '+Math.round(cr*100)+'% of the risk is gone before the trade starts';
         tfWhy(id,'cost: '+why); held('cost',why,sig); suppress(rec,dir,fake,id+' — '+why); return; } } }
   if(id==='1m'){ const x=m1Exceptional(sig); if(!x.ok){ DIAG.m1Skip=(DIAG.m1Skip||0)+1; tfWhy(id,'1-minute setup is not SS-grade: '+x.miss[0]); held('m1',x.miss[0],sig); return; } m1Note(sig); }
+  { const eg=edgeCheck(sc,dir,id,top0); if(eg&&eg.hold){ DIAG.edgeBlock=(DIAG.edgeBlock||0)+1; const why='measured on this market: '+eg.short; tfWhy(id,why); held('edge',eg.short,sig); suppress(rec,dir,fake,id+' — '+eg.txt); return; } }
   { const gd=guardNow(); if(guardBlocks(gd,sig.cls)){ DIAG.guardBlock=(DIAG.guardBlock||0)+1; const why='accuracy guard — '+gd.txt; tfWhy(id,why); held('guard',gd.short,sig); suppress(rec,dir,fake,id+' setup (class '+(sig.cls||'A')+'): '+why); return; } }
   if(sig.uq&&SET.minQ>0&&sig.uq.score<SET.minQ){ DIAG.uqLow=(DIAG.uqLow||0)+1; tfWhy(id,'unified quality below the minimum'); held('floor','quality '+sig.uq.score,sig); suppress(rec,dir,fake,id+' setup: quality '+sig.uq.score+' ('+sig.uq.tier+') is below your minimum of '+SET.minQ); return; }
   DIAG.tfIssued++; tfWhyBox(id).issued++; emitSignal(sig,rec);
@@ -8295,6 +8412,7 @@ function renderSignals(){
   if(pfo.n) top+='<div class="warn info pf-line" title="Advisory only — nothing is blocked. Crypto coins are strongly correlated, so positions that lean the same way behave like one larger position. Details: Performance tab."><b>Portfolio</b> · '+pfo.n+' open · '+pfo.longs+' long / '+pfo.shorts+' short · '+pfo.heat.toFixed(1)+'% at risk'+(pfo.heatHigh?' <b class="amb">(above your '+SET.maxHeat+'% limit)</b>':'')+(pfo.same>=3?' · <b class="amb">'+pfo.same+' lean the same way</b>':'')+'</div>';
   if(!all.length) top+='<div class="warn info"><b>No confirmed setup right now.</b> The engine is watching '+MKT.n+' markets; '+w+' are in an early/pre-move stage but none has passed every confirmation gate ('+P.name+' preset: evidence ≥ '+P.minScore+', ≥ '+P.minFams+' independent families, no manipulation flags, logical stop, R:R ≥ '+P.minRR+', higher timeframes not in conflict). Waiting is a valid position.</div>';
   try{ const gd=typeof guardNow==='function'?guardNow():null; if(gd&&gd.level>=1) top+='<div class="warn '+(gd.level>=2?'bad':'amb')+'"><b>Accuracy guard — '+(gd.level>=2?'paused':'tight')+'.</b> '+esc(gd.txt)+'. Held-back setups are still followed in the Performance audit, so you can see whether the guard paid.</div>'; }catch(e){}
+  try{ if(typeof edgeLine==='function') top+=edgeLine(); }catch(e){}
   top+=funnelStrip();
   setHTML('sigTop',top);
   renderCatChips(all); renderTfChips(all);
@@ -8525,6 +8643,7 @@ function renderSettings(){
     '<label class="note">Account size (USD) — position sizing &amp; paper account</label><input class="ctl" type="number" min="100" step="100" data-set="acct" value="'+SET.acct+'">'+
     '<label class="note">Risk per trade</label>'+o('riskPct',[[.25,'0.25% of account'],[.5,'0.5% of account'],[1,'1% of account'],[2,'2% of account']])+
     '<label class="note">Accuracy guard — the engine watches its own last signals. 3 stop-losses in a row (or 6 of the last 8): only class A signals are issued until one wins. 5 in a row: nothing is issued for 45 minutes, then class A only. It never promises a win; it stops the engine from repeating what has just failed</label>'+o('guard',[['auto','Auto — tighten after a losing streak (default)'],['off','Off']])+
+    '<label class="note">Measured edge — the engine measures, on the candles of every market it scans, what price did after liquidity raids (did it turn, or keep going?). Where that is PROVEN to fail on this market right now (enough results, interval clear of 50%), raid-based signals are held back. Everywhere else nothing changes. Off = measure only</label>'+o('edge',[['auto','Auto — hold raid signals only where raids are proven to fail (default)'],['off','Off — measure only']])+
     '<label class="note">Precise mode — fewer, cleaner signals: class A only (every gate passed) and quality score 55 or higher (Strong / Prime). Press again to go back to normal</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn '+(SET.flow==='strict'&&SET.minQ>=55?'primary':'')+'" data-precise="on">Precise mode'+(SET.flow==='strict'&&SET.minQ>=55?' — ON':'')+'</button><button class="btn" data-precise="off">Normal</button></div>'+
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
     '<label class="note">Structure first — a trade must follow the structure of the timeframes ABOVE the one it is taken on (a 15m signal looks at the 1h and 4h, a 5m signal at the 15m, 1h and 4h …). Against it the signal is not issued; only a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the bigger range) is issued, as class B at half size. Every kept-out setup is followed in the Performance audit, so you can see whether the rule pays</label>'+o('structure',[['first','On — against the structure above = not issued (default)'],['strict','Strict — also drop “partly against”, no reversal exception'],['off','Off — the old behaviour (a note only)']])+
@@ -8568,6 +8687,7 @@ function runSelfTest(){
   T('Engines: Apex (E72) is registered in the SMC cluster and ICT life-cycle family',()=>{ const e=ENG_BY.E72; return {ok:!!e&&e.cluster==='SMC'&&ICT_IDS.includes('E72')&&_DET.includes(dApex)&&ENGINE_ALL.length===72,detail:ENGINE_ALL.length+' engines, E72 '+(e?'present':'MISSING')}; });
   T('Market read: returns nothing for too little history, a phase for enough',()=>{ const none=apexRead(null,10,1)===null; return {ok:none&&typeof marketReads==='function',detail:'null for empty input · '+(recs().filter(r=>marketReads(r).length).length)+' coin(s) have a read now'}; });
   T('Accuracy guard: 3 stops in a row → class B held; a win resets; 5 in a row → pause that ends after 45 minutes',()=>{ const n=1e6, T0=(m,o)=>({state:'CLOSED',tClose:n-m*60,outcome:o,src:'live',closeCode:o==='LOSS'?'STOP_LOSS':'ALL_TARGETS'}); const a=guardState([T0(30,'WIN'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS')],n), b=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n), c=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n+50*60), d=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'WIN')],n); return {ok:a.level===1&&guardBlocks(a,'B')&&!guardBlocks(a,'A')&&b.level===2&&guardBlocks(b,'A')&&c.level===1&&d.level===0,detail:[a.level,b.level,c.level,d.level].join(' / ')}; });
+  T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===6,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});
   T('Signal feed: audit is consistent',()=>{ const a=feedAudit(); return {ok:a.ok,detail:a.n+' signals, '+a.active+' active'}; });
   T('Live data: candles are in time order and internally consistent (high ≥ open/close ≥ low, no NaN)',()=>{ let n=0,bad=0,first=''; MK.syms.forEach(r=>{ if(!r.hist) return; const A=r.bars; for(let i=0;i<A.length;i++){ const b=A[i]; n++; const e=1e-12*Math.abs(b.c)+1e-12; const ok=fin(b.o)&&fin(b.h)&&fin(b.l)&&fin(b.c)&&fin(b.v)&&b.h>=Math.max(b.o,b.c)-e&&b.l<=Math.min(b.o,b.c)+e&&b.v>=0&&(i===0||b.t>A[i-1].t); if(!ok){ bad++; if(!first) first=r.sym+' @'+b.t; } } }); return {ok:bad===0&&n>0,detail:n.toLocaleString()+' candles checked'+(bad?', '+bad+' bad (first: '+first+')':'')}; });
   T('Live data: exchange clock offset is below 5 minutes',()=>({ok:Math.abs(MK.offset)<300000,detail:MK.offset+' ms'}));
@@ -8849,6 +8969,33 @@ function classPerfBlock(live){
 }
 const SCAN_LABEL={GAINER_LONG:'Top-30 gainer · long',GAINER_SHORT:'Top-30 gainer · short',PUMP_SHORT:'Pumped coin (+25% or more) · short',LATE_LONG:'Pumped coin (+25% or more) · long',POST_PUMP_SHORT:'Pumped, giving it back · short',POST_PUMP_LONG:'Pumped, giving it back · long',HOT_SHORT:'Hot mover · short',HOT_LONG:'Hot mover · long',LOSER_SHORT:'Falling coin · short',LOSER_LONG:'Falling coin · long',VOLUME:'Top-10 by volume',REST:'Rest of the market'};
 /* HELD-BACK AUDIT: what the setups a gate kept out would have done (hypothetical — nobody traded them) */
+/* MARKET BEHAVIOUR (mi_edge.js): what the market actually did after raids / breaks, measured on the candles every scanned market already holds.  Read-only; nothing here is a prediction. */
+const EDGE_VT={works:['up','works'],against:['dn','fails'],unclear:['mut','no clear edge'],unknown:['mut','too few results']};
+function edgeCell(r){ if(!r||!r.n) return '<span class="mut">—</span>'; const v=EDGE_VT[r.verdict]||EDGE_VT.unknown; return '<b class="'+v[0]+'">'+Math.round(r.p*100)+'%</b> <span class="mut">n '+r.n+' · '+v[1]+'</span>'; }
+function edgeBlock(){
+  try{
+    const B=edgeBoard(EDGE_ST,nowSec()), total=B.rows.reduce((a,r)=>a+r.n,0);
+    let h='<div class="panel"><div class="ph"><h2>MARKET BEHAVIOUR — MEASURED NOW</h2><span class="sub">last '+B.hours+' h · every market the scanner holds · '+total+' results</span></div><div class="pb tw">';
+    if(!total) return h+'<div class="empty"><b>Nothing measured yet.</b><br>The engine studies the candles it downloads for every market — the table fills a few minutes after start.</div></div></div>';
+    h+='<div class="note">Each cell: after this event, did price go <b>1 ATR the expected way before 1 ATR the other way</b> (within 12 candles)? A coin flip is 50%. A verdict ("works" / "fails") needs enough results and a confidence interval clear of 50%; events of different markets move together, so the interval is kept wide. It describes what happened, it does not predict what will.</div>';
+    h+='<table class="t"><tr><th>After this event</th>'+['s','m','h'].map(g=>'<th>'+esc(EDGE.gtxt[g])+'</th>').join('')+'</tr>'+EDGE.types.map(k=>'<tr><td>'+esc(EDGE.txt[k])+'</td>'+['s','m','h'].map(g=>'<td>'+edgeCell(B.rows.find(r=>r.k===k&&r.g===g))+'</td>').join('')+'</tr>').join('')+'</table>';
+    const dd=(k,a,d)=>B.detail.find(r=>r.k===k&&r.a===a&&r.d===d);
+    if(B.detail.length) h+='<h4 class="mut" style="margin:14px 0 6px">Raid reversals — by trend and direction <span class="mut" style="font-weight:400">(all timeframes)</span></h4><table class="t"><tr><th>Setup</th><th>Longs (sell-side raided)</th><th>Shorts (buy-side raided)</th></tr>'+['raid','rshift'].map(k=>['w','a','f'].map(a=>'<tr><td>'+esc(EDGE.txt[k])+'<br><span class="mut">'+esc(EDGE.atxt[a])+'</span></td><td>'+edgeCell(dd(k,a,1))+'</td><td>'+edgeCell(dd(k,a,-1))+'</td></tr>').join('')).join('')+'</table>';
+    const bl=B.base.find(x=>x.d===1), bs=B.base.find(x=>x.d===-1); if(bl&&bs&&(bl.n||bs.n)) h+='<div class="note" style="margin-top:10px"><b>Market drift:</b> a long entered at ANY candle won '+(bl.n?Math.round(bl.p*100)+'% (n '+bl.n+')':'—')+', a short '+(bs.n?Math.round(bs.p*100)+'% (n '+bs.n+')':'—')+'. A setup must beat this, not only 50%.</div>';
+    const bad=B.rows.filter(r=>(r.k==='raid'||r.k==='rshift')&&r.verdict==='against'), good=B.rows.filter(r=>(r.k==='raid'||r.k==='rshift')&&r.verdict==='works');
+    h+='<div class="note" style="margin-top:8px">'+(bad.length?'<b class="dn">Raid reversals are failing here now</b> ('+bad.map(r=>esc(EDGE.gtxt[r.g])).join(', ')+'). '+(SET.edge==='off'?'The hold is switched off in Settings.':'Raid-based signals in a group that is proven to fail are held back (Held-back audit, group "Measured edge"), so you can see whether the hold paid.'):good.length?'<b class="up">Raid reversals are working here now</b> ('+good.map(r=>esc(EDGE.gtxt[r.g])).join(', ')+'). Nothing is held.':'No raid group has a clear verdict yet — nothing is held back on this measurement.')+'</div>';
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
+/* one line for the Signals tab: raids and raid + shift over every timeframe */
+function edgeLine(){
+  try{
+    const t=nowSec(), a=edgeSum(EDGE_ST,{k:'raid'},t), b=edgeSum(EDGE_ST,{k:'rshift'},t), va=edgeVerdict(a.w,a.l), vb=edgeVerdict(b.w,b.l); if(a.n+b.n<EDGE.minN) return '';
+    const f=(v,l)=>v.n?l+' <b class="'+(EDGE_VT[v.verdict]||EDGE_VT.unknown)[0]+'">'+Math.round(v.p*100)+'%</b> <span class="mut">(n '+v.n+(v.verdict==='against'?', fails':v.verdict==='works'?', works':'')+')</span>':'';
+    const held=DIAG.edgeBlock?' · <b class="amb">'+DIAG.edgeBlock+' raid signal'+(DIAG.edgeBlock===1?'':'s')+' held</b>':'';
+    return '<div class="warn info"><b>Measured now</b> (last '+EDGE.hours+' h, all markets): after a liquidity raid price turned the expected way '+[f(va,'raid →'),f(vb,'raid + structure shift →')].filter(Boolean).join(' · ')+held+'. <span class="mut">Details: Performance tab.</span></div>';
+  }catch(e){ return ''; }
+}
 function auditBlock(){
   if(SET.audit===false) return '<div class="note">The held-back audit is switched off in Settings.</div>';
   const A=auditStats(); if(!A.rows.length) return '<div class="empty"><b>Nothing closed yet.</b><br>A setup that a gate keeps out is followed on the following candles as if it had been taken ('+A.open+' being followed now, '+A.added+' started since this page opened). Leave the app running — results appear here once enough of them reach a stop or a target.</div>';
@@ -8871,6 +9018,7 @@ function renderPerf(){
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
+  h+=edgeBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   h+='<div class="panel"><div class="ph"><h2>STABILITY (EARLIER vs LATER TRADES)</h2><span class="sub">live signals, chronological</span></div><div class="pb">'+stabilityBlock(live)+'<div class="note" style="margin-top:6px">The detection rules are fixed — nothing is fitted to these trades — so a large gap between the earlier and later part, or between folds, means the result is not stable.</div></div></div>';
   if(lp.n) h+='<details class="panel"><summary class="ph"><h2>LIVE BREAKDOWNS — SIDE · ENGINE · CONVICTION TIER · SESSION · REGIME …</h2><span class="sub">'+lp.n+' closed live signals</span></summary><div class="pb">'+breakdowns(live)+'<div class="note">Small groups are noisy — read the n and the interval, not the headline percentage.</div></div></details>';
@@ -9020,8 +9168,8 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v18 · 2026-12-01';
-function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · APEX · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
+const APP_BUILD='v19 · 2026-12-02';
+function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · EDGE · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
 async function boot(){
   stampBuild(); loadAll(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
   window.addEventListener('beforeunload',save);
