@@ -348,7 +348,7 @@ body{background:
   <div class="main">
     <header class="top">
       <h1 id="viewTitle">LIVE SIGNALS</h1><span class="sp"></span>
-      <span class="tag build" id="hBuild" title="Which version of the app this file is">v19</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
+      <span class="tag build" id="hBuild" title="Which version of the app this file is">v21</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
       <span class="pill" id="statusPill"><span class="dot" id="dStatus"></span><b id="tStatus">STARTING</b></span>
     </header>
     <div class="ticker"><div class="ticker-inner" id="tickerInner"></div></div>
@@ -425,6 +425,8 @@ body{background:
       </section>
       <section id="v-bt" hidden>
         <div class="warn info" id="btWarn"></div>
+        <div id="memBody"></div>
+        <div id="studyBody"></div>
         <div id="btBody"></div>
       </section>
       <section id="v-perf" hidden>
@@ -6511,6 +6513,363 @@ function edgeBoard(S,nowS){
 }
 if(typeof module!=='undefined') module.exports={EDGE,EDGE_ST,edgeNew,edgeKey,edgeTfg,edgeAlign,edgeRace,edgeEvents,edgeObserve,edgePrune,edgeWilson,edgeSum,edgeVerdict,edgeStat,edgeCtx,edgeGate,edgeBoard};
 
+/* ===== src/engine/mi_study.js ===== */
+/* ================================================================
+   HISTORY STUDY (pure — no DOM, no network, no clock)
+   "Read the history of BTC, ETH, SOL, gold, silver… understand how the market really behaves, then build the strategy from that."  This is that, done as a measurement the browser can repeat on any market:
+     1. For every market and timeframe (5m, 15m, 1h, 4h) it finds the events the engines trade on — a liquidity raid, a raid followed by a structure shift, a breakout, a break of structure, a change of character,
+        and the same raids traded the OTHER way (continuation: the market keeps hunting) — plus ordinary candles as a control.
+     2. Each event is judged the way a trade would be: entered at the event candle's close, target and stop in ATR, stop assumed first when one candle touches both, an unfinished trade closed at the 12th candle,
+        a round-trip cost (assumption, shown) subtracted.  Three target/stop shapes are tried: 1 : 1, 1.5 : 1 (bigger target) and 0.6 : 1.2 (higher hit rate, smaller target).
+     3. Each event carries the context a trader looks at: the structure trend of its own timeframe and of the higher one (with / against / none), how many raids the market made in the last 24 candles
+        (quiet / busy / being hunted), how stretched price is from its 50-average (against / middle / already extended) and whether it is in the right or the wrong half of the recent range.
+     4. A rule = event + timeframe + up to two context facts + shape.  The first 70 % of each series chooses candidates (net expectancy per trade above zero with its 95 % interval, interval widened for overlapping events),
+        the last 30 % — never used for choosing — must confirm them (above zero with a 90 % interval).  Only rules that pass BOTH are called "held up"; the report prints how many rules were tried and how many would pass by luck alone.
+   It measures what happened in the past on the candles given.  It does not predict, it does not promise, and a rule that held up on one period can fail on the next — the report says so.
+   ================================================================ */
+const STUDY={win:12,legs:[.5,.3,.2],profiles:{a:{tp:[1,1.8,3],sl:1,txt:'targets 1 / 1.8 / 3 ATR, stop 1 ATR'},b:{tp:[1.5,2.5,4],sl:1,txt:'targets 1.5 / 2.5 / 4 ATR, stop 1 ATR'},c:{tp:[.6,1.2,2],sl:1.2,txt:'targets 0.6 / 1.2 / 2 ATR, stop 1.2 ATR (high hit rate, small targets)'}},
+  split:.7,minTrain:60,minTest:30,zTrain:1.96,zTest:1.645,de:2,every:4,warm:60,
+  htf:{'5m':'1h','15m':'4h','1h':'4h'},sec:{'5m':300,'15m':900,'1h':3600,'4h':14400},tfs:['5m','15m','1h','4h'],
+  cost:{major:.08,alt:.12,tradfi:.10},majors:['BTC','ETH','SOL','BNB','XRP'],
+  types:['raid','raidc','rshift','rshiftc','take','bos','choch','base'],
+  txt:{raid:'raid → reversal',raidc:'raid → market keeps going (continuation)',rshift:'raid + shift → reversal',rshiftc:'raid + shift → market keeps going',take:'breakout → continuation',bos:'break of structure → continuation',choch:'change of character → new trend',base:'any candle (control)'},
+  ctxTxt:{a:{w:'own trend with the trade',a:'own trend against the trade',f:'own trend unclear'},h:{w:'higher timeframe with the trade',a:'higher timeframe against the trade',f:'higher timeframe unclear',n:'no higher timeframe'},
+    n:{q:'quiet (0–1 raids in 24 candles)',m:'busy (2 raids)',f:'being hunted (3+ raids)'},x:{c:'price stretched against the trade',m:'price near its average',e:'price already stretched with the trade'},p:{r:'right half of the range',w:'wrong half of the range'}}};
+/* the trade's result in ATR, played EXACTLY the way the tracker plays a live signal (mi_track.js stepTrade): entered at the event candle's close, three targets taken 50 / 30 / 20 %, a candle that touches the stop is a stop (even when it also touches a target),
+   the stop moves to the entry after target 1 and to target 1 after target 2, what is still open when the 12th candle closes is closed there, the round-trip cost is subtracted.  w = 1 when target 1 was reached before the stop (the "win" the tracker counts),
+   0 when the stop came first, -1 when neither happened inside the window.  null = the window is not complete yet. */
+function studyRaceV(F,i,d,pf,cost){
+  const win=STUDY.win, a=F.atr[i]; if(!(a>0)||i+win>F.n-1) return null;
+  const e=F.C[i], T=pf.tp, px=T.map(x=>e+d*x*a); let stop=e-d*pf.sl*a, rem=1, R=0, st=0, w=-1;
+  for(let j=i+1;j<=i+win;j++){
+    if(d>0?F.L[j]<=stop:F.H[j]>=stop){ R+=rem*(stop-e)*d/a; rem=0; if(w<0) w=0; break; }
+    for(let k=st;k<3;k++){ if(d>0?F.H[j]>=px[k]:F.L[j]<=px[k]){ const leg=k===2?rem:Math.min(STUDY.legs[k],rem); R+=leg*T[k]; rem-=leg; if(k===0){ stop=e; w=1; } if(k===1) stop=px[0]; st=k+1; } else break; }
+    if(rem<=1e-9) break;
+  }
+  if(rem>1e-9) R+=rem*(F.C[i+win]-e)*d/a;
+  return {v:R-cost,w};
+}
+function studyCost(sym,cat,o){ const c=Object.assign({},STUDY.cost,o&&o.cost), b=String(sym||'').replace(/USDT$|USDC$|USD$/,'').replace(/^(1000000|1000)/,''); return cat&&cat!=='crypto'?c.tradfi:STUDY.majors.indexOf(b)>=0?c.major:c.alt; }
+/* the structure trend of a higher timeframe as it was KNOWN when the event candle closed (only higher candles that had already closed) */
+function studyHtfTrend(Fh,tClose,hsec){
+  if(!Fh||!Fh.n) return null; let lo=0,hi=Fh.n-1,j=-1; while(lo<=hi){ const m=(lo+hi)>>1; if(Fh.c[m].time+hsec<=tClose){ j=m; lo=m+1; } else hi=m-1; }
+  return j<0?null:Fh.trend[j];
+}
+function studyCtx(F,i,d,cnt,Fh,hsec,tsec){
+  const out={}; out.a=edgeAlign(F,i,d);
+  const ht=Fh?studyHtfTrend(Fh,F.c[i].time+tsec,hsec):null; out.h=!Fh?'n':ht==null?'n':!ht?'f':ht===d?'w':'a';
+  const nsw=cnt[i]-(i>=24?cnt[i-24]:0); out.n=nsw>=3?'f':nsw>=2?'m':'q';
+  const x=(F.C[i]-F.ema50[i])/F.atr[i]*d; out.x=x<=-1.5?'c':x>=1.5?'e':'m';
+  let hi=-Infinity,lo=Infinity; for(let q=Math.max(0,i-39);q<=i;q++){ if(F.H[q]>hi) hi=F.H[q]; if(F.L[q]<lo) lo=F.L[q]; }
+  const pos=hi>lo?(F.C[i]-lo)/(hi-lo):.5; out.p=(d>0&&pos<.5)||(d<0&&pos>=.5)?'r':'w'; return out;
+}
+/* all events of one timeframe series with their context and the result of every shape.  part: 'tr' (first 70 %) or 'te' (last 30 %), 12 candles around the split are left out. */
+function studyCollect(F,tf,Fh,costPct){
+  const n=F.n, tsec=STUDY.sec[tf], hsec=STUDY.sec[STUDY.htf[tf]]||0, lim=n-1-STUDY.win, cut=Math.floor(n*STUDY.split), gap=STUDY.win, out=[];
+  if(lim<STUDY.warm+20) return out;
+  const cnt=new Int32Array(n); { let q=0; const sw=F.sweeps||[]; for(let i=0;i<n;i++){ while(q<sw.length&&sw[q].i<=i) q++; cnt[i]=q; } }
+  const evs=edgeEvents(F); evs.slice().forEach(e=>{ if(e.k==='raid') evs.push({k:'raidc',i:e.i,dir:-e.dir}); else if(e.k==='rshift') evs.push({k:'rshiftc',i:e.i,dir:-e.dir}); });
+  for(let i=STUDY.warm;i<=lim;i+=STUDY.every){ evs.push({k:'base',i,dir:1}); evs.push({k:'base',i,dir:-1}); }
+  evs.sort((x,y)=>x.i-y.i); const last={};
+  evs.forEach(e=>{
+    const i=e.i; if(i<STUDY.warm||i>lim||(i>=cut-gap&&i<cut+gap)) return;
+    if(e.k!=='base'){ const key=e.k+'|'+e.dir; if(last[key]!=null&&i-last[key]<gap) return; last[key]=i; }
+    const cost=(costPct/100)*F.C[i]/F.atr[i], r={}; let ok=true;
+    for(const p in STUDY.profiles){ const x=studyRaceV(F,i,e.dir,STUDY.profiles[p],cost); if(!x){ ok=false; break; } r[p]=x; }
+    if(!ok) return;
+    out.push({k:e.k,tf,d:e.dir,t:F.c[i].time,part:i<cut?'tr':'te',c:studyCtx(F,i,e.dir,cnt,Fh,hsec,tsec),r});
+  });
+  return out;
+}
+/* accumulators: key -> [n, sum, sum of squares, wins, losses] */
+const STUDY_ATTRS=['a','h','n','x','p'];
+function studyNew(){ return {rule:new Map(),pool:new Map(),sym:new Map(),recs:0,series:0}; }
+function studyAcc(M,key,v,w){ let a=M.get(key); if(!a){ a=[0,0,0,0,0]; M.set(key,a); } a[0]++; a[1]+=v; a[2]+=v*v; if(w===1) a[3]++; else if(w===0) a[4]++; }
+function studyAdd(A,recs,sym){
+  recs.forEach(r=>{
+    A.recs++; const conds=['']; for(const x of STUDY_ATTRS) conds.push(x+'='+r.c[x]); for(let i=0;i<STUDY_ATTRS.length;i++) for(let j=i+1;j<STUDY_ATTRS.length;j++){ const a=STUDY_ATTRS[i], b=STUDY_ATTRS[j]; conds.push(a+'='+r.c[a]+'&'+b+'='+r.c[b]); }
+    for(const p in r.r){ const v=r.r[p].v, w=r.r[p].w;
+      for(const c of conds) studyAcc(A.rule,r.part+'|'+r.k+'|'+r.tf+'|'+c+'|'+p,v,w);
+      studyAcc(A.pool,r.k+'|'+r.tf+'|'+p,v,w);
+      if(sym) studyAcc(A.sym,sym+'|'+r.k+'|'+p,v,w);
+    }
+  });
+  A.series++;
+}
+function studyStat(a,z){
+  const n=a?a[0]:0; if(!n) return {n:0,mean:0,lo:0,win:0,loss:0,tout:0}; const mean=a[1]/n, v=n>1?Math.max(0,(a[2]-n*mean*mean)/(n-1)):0, se=Math.sqrt(v/(n/STUDY.de));
+  return {n,mean,lo:mean-z*se,se,win:a[3]/n,loss:a[4]/n,tout:1-(a[3]+a[4])/n};
+}
+function studyRules(A){
+  const out=[]; let tried=0;
+  A.rule.forEach((a,key)=>{
+    if(key.slice(0,3)!=='tr|') return; const tr=studyStat(a,STUDY.zTrain); if(tr.n<STUDY.minTrain) return; tried++;
+    if(!(tr.mean>0&&tr.lo>0)) return; const te=studyStat(A.rule.get('te|'+key.slice(3)),STUDY.zTest), p=key.split('|');
+    if(te.n>=STUDY.minTest&&te.mean>0&&te.lo>0) out.push({k:p[1],tf:p[2],cond:p[3],prof:p[4],tr,te});
+  });
+  out.sort((x,y)=>y.te.lo-x.te.lo); return {rules:out,tried,luck:Math.max(0,Math.round(tried*.05*.025*10)/10)};
+}
+function studyCondTxt(c){ return c?c.split('&').map(s=>{ const [k,v]=s.split('='); return (STUDY.ctxTxt[k]||{})[v]||s; }).join(' + '):'any context'; }
+/* what the pooled numbers say, one line per event type and timeframe (shape a, both halves together) */
+function studyPool(A){
+  const rows=[]; STUDY.types.forEach(k=>STUDY.tfs.forEach(tf=>{ const s=studyStat(A.pool.get(k+'|'+tf+'|a'),1.96), b=studyStat(A.pool.get(k+'|'+tf+'|b'),1.96), c=studyStat(A.pool.get(k+'|'+tf+'|c'),1.96); if(s.n) rows.push({k,tf,n:s.n,win:s.win,loss:s.loss,net:s.mean,netB:b.mean,winC:c.win,netC:c.mean}); })); return rows;
+}
+function studySyms(A,syms){
+  return syms.map(sym=>{ const g=(k,p)=>studyStat(A.sym.get(sym+'|'+k+'|'+(p||'a')),1.96); const r=g('raid'),c=g('raidc'),t=g('take'),bs=g('base'); return {sym,raid:r,cont:c,take:t,base:bs}; });
+}
+function studyReport(A,syms,meta){
+  const R=studyRules(A);
+  return {at:meta&&meta.at||0,recs:A.recs,series:A.series,tried:R.tried,luck:R.luck,passed:R.rules.length,rules:R.rules.slice(0,30),cand:R.rules.slice(0,150),pool:studyPool(A),perSym:studySyms(A,syms||[]),syms:meta&&meta.syms||[],cost:Object.assign({},STUDY.cost)};
+}
+function studyText(rep){
+  const L=[], f=x=>(x*100).toFixed(0)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2);
+  L.push('HISTORY STUDY — '+rep.recs+' events, '+rep.series+' market-timeframe series; costs assumed (round-trip %): majors '+rep.cost.major+', other crypto '+rep.cost.alt+', TradFi '+rep.cost.tradfi);
+  (rep.syms||[]).forEach(s=>L.push('  '+s.sym+' '+Object.keys(s.n||{}).map(t=>t+':'+s.n[t]).join(' ')+(s.days?' ('+s.days+' d)':'')));
+  L.push('', 'AFTER EACH EVENT (targets 1 / 1.8 / 3 ATR taken 50 / 30 / 20 %, stop 1 ATR, break-even after target 1; net of cost; win% = target 1 before the stop, loss% = stop first):');
+  rep.pool.filter(r=>r.k!=='base').forEach(r=>L.push('  '+(STUDY.txt[r.k]||r.k)+' · '+r.tf+' · n '+r.n+' · win '+f(r.win)+' loss '+f(r.loss)+' · net '+g(r.net)+' ATR  (bigger targets → '+g(r.netB)+'; small targets / wide stop: win '+f(r.winC)+' → '+g(r.netC)+')'));
+  const b=rep.pool.filter(r=>r.k==='base'); if(b.length) L.push('  control, any candle: '+b.map(r=>r.tf+' win '+f(r.win)+' net '+g(r.net)).join(' · '));
+  L.push('', 'PER MARKET (all timeframes, targets 1 / 1.8 / 3 ATR, stop 1 ATR):'); rep.perSym.forEach(s=>L.push('  '+s.sym+': raid→reversal win '+(s.raid.n?f(s.raid.win)+' (n '+s.raid.n+')':'-')+' · raid→keeps going win '+(s.cont.n?f(s.cont.win)+' (n '+s.cont.n+')':'-')+' · breakout win '+(s.take.n?f(s.take.win)+' (n '+s.take.n+')':'-')));
+  L.push('', 'RULES THAT HELD UP (chosen on the first 70 %, confirmed on the last 30 %): '+rep.rules.length+' of '+rep.tried+' tried (about '+rep.luck+' would pass by luck alone)');
+  rep.rules.forEach(r=>L.push('  '+(STUDY.txt[r.k]||r.k)+' · '+r.tf+' · '+studyCondTxt(r.cond)+' · '+STUDY.profiles[r.prof].txt+' → first part n '+r.tr.n+' net '+g(r.tr.mean)+', last part n '+r.te.n+' win '+f(r.te.win)+' net '+g(r.te.mean)+' ATR'));
+  if(!rep.rules.length) L.push('  none — on this data no rule passed both parts.');
+  L.push('', 'This describes the past candles above. It does not predict the next ones.');
+  return L.join('\n');
+}
+if(typeof module!=='undefined') module.exports={STUDY,studyRaceV,studyCost,studyHtfTrend,studyCtx,studyCollect,studyNew,studyAdd,studyStat,studyRules,studyCondTxt,studyPool,studySyms,studyReport,studyText};
+
+/* ===== src/engine/mi_play.js ===== */
+/* ================================================================
+   PLAYBOOK — the self-learning engine (pure — no DOM, no network, no clock)
+   The textbook rules ("liquidity raided → expect the reverse", "structure broke → take the trade") are hypotheses.  In a market that hunts the crowd they can be exactly backwards, and no list of fixed rules can know that.
+   So this engine does not carry a rule list of its own.  It carries a METHOD:
+     1. the history study (mi_study.js) replays every setup the engines know — raid, raid + shift, breakout, break of structure, change of character, and each raid traded the OTHER way (the market keeps hunting) — on real
+        history of the markets, judged exactly as the tracker would trade it (three targets, break-even after target 1, costs), with the context a trader reads (own trend, higher timeframe, how hunted the market is, stretch, range half);
+     2. a setup + context becomes a PLAYBOOK RULE only when it was chosen on the first 70 % of the history AND confirmed on the last 30 % that never took part in choosing it, with its hit rate at or above PLAY.minWin;
+     3. the rules are kept for PLAY.ttl, re-learned by the caller every few hours (the market changes — a rule that stops holding disappears at the next study);
+     4. a signal is raised only when the newest finished candle is exactly such a setup in such a context; its plan (stop, targets) is the one the rule was tested with;
+     5. when the study finds nothing that holds, the playbook is empty and raises nothing — silence is the honest answer.
+   Nothing here predicts.  A rule that held up before can fail next week; the live record of its own signals (engine "PLAY") is what keeps it honest.
+   ================================================================ */
+const PLAY={ttl:36*3600*1000,minWin:.55,maxRules:18,perGroup:3,maxLuckShare:.34,minRules:3,tiers:['DEEP','GOOD'],
+  id:'PLAY',name:'Playbook (measured edge)',
+  txt:{raid:'raid → reversal',raidc:'raid → the market keeps going',rshift:'raid + shift → reversal',rshiftc:'raid + shift → the market keeps going',take:'breakout → continuation',bos:'break of structure → continuation',choch:'change of character → new trend'}};
+/* the rules a study report allows into the playbook.  Accuracy first: only rules whose confirming part reached the minimum hit rate; the control ('any candle') never; and when the number of rules that passed is not clearly more than
+   the number that would pass by luck alone (the report's own count), none is taken. */
+function playLearn(rep,now){
+  const all=rep&&(rep.cand||rep.rules)||[], total=rep&&rep.passed!=null?rep.passed:all.length;
+  const out={at:now||0,rules:[],tried:rep?rep.tried:0,luck:rep?rep.luck:0,passed:total,ok:false,why:''};
+  if(!rep||!rep.rules){ out.why='no study yet'; return out; }
+  if(total<PLAY.minRules){ out.why='only '+total+' rule'+(total===1?'':'s')+' passed both parts of the history (at least '+PLAY.minRules+' needed before any is trusted)'; return out; }
+  if(rep.luck/total>PLAY.maxLuckShare){ out.why=total+' rules passed, but about '+rep.luck+' of them would pass by luck alone — too close to chance to trust'; return out; }
+  const per={}, keep=[];                                  /* best first; at most PLAY.perGroup rules of one setup + timeframe (nested contexts of the same setup would otherwise fill every slot) */
+  all.filter(r=>r.k!=='base'&&r.te&&r.te.win>=PLAY.minWin&&r.tr&&r.tr.win>=.5).forEach(r=>{ const g=r.k+'|'+r.tf; per[g]=(per[g]||0)+1; if(per[g]<=PLAY.perGroup&&keep.length<PLAY.maxRules) keep.push(r); });
+  if(!keep.length){ out.why='rules passed, but none reached a '+Math.round(PLAY.minWin*100)+'% hit rate on the confirming part'; return out; }
+  out.rules=keep.map(r=>({k:r.k,tf:r.tf,cond:r.cond,prof:r.prof,trN:r.tr.n,trNet:r.tr.mean,trWin:r.tr.win,teN:r.te.n,teNet:r.te.mean,teLo:r.te.lo,teWin:r.te.win,teLoss:r.te.loss}));
+  out.ok=true; return out;
+}
+/* is the playbook usable now?  'none' (never learned) · 'empty' (learned, nothing held up) · 'expired' (older than the time-to-live) · 'active' */
+function playState(P,now){
+  if(!P||!P.at) return {state:'none',txt:'the playbook has not been learned yet'};
+  if(!P.ok||!P.rules.length) return {state:'empty',txt:'the last study found nothing that held up — '+(P.why||'no rule')};
+  const age=(now||0)-P.at; if(age>PLAY.ttl) return {state:'expired',txt:'the playbook is older than '+Math.round(PLAY.ttl/3600000)+' hours and must be learned again',age};
+  return {state:'active',txt:P.rules.length+' rule'+(P.rules.length===1?'':'s')+' that held up',age};
+}
+function playCond(cond,c){ if(!cond) return true; const p=cond.split('&'); for(let q=0;q<p.length;q++){ const kv=p[q].split('='); if(c[kv[0]]!==kv[1]) return false; } return true; }
+/* the events that complete on the newest finished candle of a series, as the study defines them (the continuation events are the raid events traded the other way) */
+function playEvents(F){
+  const i=F.n-1, out=[]; if(i<STUDY.warm) return out;
+  edgeEvents(F).forEach(e=>{ if(e.i!==i) return; out.push({k:e.k,dir:e.dir}); if(e.k==='raid') out.push({k:'raidc',dir:-e.dir}); else if(e.k==='rshift') out.push({k:'rshiftc',dir:-e.dir}); });
+  return out;
+}
+/* the playbook's verdict on the newest finished candle: the rules whose setup is on it and whose context is met.  Two sides at once (a rule says long, another says short) is no clear edge — nothing is raised. */
+function playMatch(F,tf,Fh,rules){
+  if(!F||!F.n||!rules||!rules.length) return {hits:[],conflict:false};
+  const evs=playEvents(F); if(!evs.length) return {hits:[],conflict:false};
+  const n=F.n, i=n-1, tsec=STUDY.sec[tf], hsec=STUDY.sec[STUDY.htf[tf]]||0, cnt=new Int32Array(n); { let q=0; const sw=F.sweeps||[]; for(let j=0;j<n;j++){ while(q<sw.length&&sw[q].i<=j) q++; cnt[j]=q; } }
+  const hits=[]; evs.forEach(e=>{ const c=studyCtx(F,i,e.dir,cnt,Fh,hsec,tsec); rules.forEach(r=>{ if(r.k===e.k&&r.tf===tf&&playCond(r.cond,c)) hits.push({rule:r,dir:e.dir,ctx:c}); }); });
+  if(!hits.length) return {hits:[],conflict:false};
+  const sides=new Set(hits.map(h=>h.dir)); if(sides.size>1) return {hits:[],conflict:true};
+  hits.sort((x,y)=>y.rule.teLo-x.rule.teLo); return {hits,conflict:false,best:hits[0]};
+}
+/* the plan the rule was tested with: entry at the price now, stop and three targets in ATR of the timeframe.  r = reward as a multiple of the risk. */
+function playPlan(F,dir,rule,px){
+  const pf=STUDY.profiles[rule.prof], i=F.n-1, a=F.atr[i]; if(!pf||!(a>0)||!(px>0)) return null;
+  const sl=px-dir*pf.sl*a, risk=pf.sl*a;
+  return {sl,tps:pf.tp.map(m=>({p:px+dir*m*a,r:m/pf.sl,src:'tested target ('+m+' ATR)'})),entry:{mid:px,lo:dir>0?px-.1*a:px-.05*a,hi:dir>0?px+.05*a:px+.1*a},risk,riskPct:risk/px*100,atr:a,room:9,roomSrc:'',hold:STUDY.win*(STUDY.sec[rule.tf]||300)/60};
+}
+function playTxt(r){ return (PLAY.txt[r.k]||r.k)+' · '+r.tf+' · '+studyCondTxt(r.cond); }
+function playEvidence(r){ const f=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2); return 'held up on history that did not choose it: '+r.teN+' cases, target 1 reached first in '+f(r.teWin)+' (stop first '+f(r.teLoss)+'), average '+g(r.teNet)+' ATR per trade after costs'+' (chosen on '+r.trN+' earlier cases, hit rate '+f(r.trWin)+')'; }
+if(typeof module!=='undefined') module.exports={PLAY,playLearn,playState,playCond,playEvents,playMatch,playPlan,playTxt,playEvidence};
+
+/* ===== src/engine/mi_memory.js ===== */
+/* ================================================================
+   PATTERN MEMORY — the engine remembers how markets behaved and asks "what followed the last times it looked like this?"  (pure — no DOM, no network, no clock)
+   The Playbook (mi_play.js) tests NAMED setups.  This engine names nothing.  It describes the state a market is in — the shape of the last 34 candles in units of its own volatility, where price sits in its recent range,
+   how wide and how volatile that range is, volume, the candle's body and wicks, the order-flow balance, the hour and weekday (scheduled data releases — US data, oil inventories — are recurring hours and
+   days, so the market's own history carries them), and what Bitcoin did over the same 12 candles — as a list of numbers.  Every candle of every study market (BTC, the large coins, the metals / indices / energy
+   contracts) becomes one remembered state, together with what a long and what a short from there would have done (stop first, three targets, costs — judged exactly like a live trade).
+   To judge a market NOW: find the K most similar remembered states (any market, but only states whose outcome was already finished at that time — nothing from the future), de-cluster them (neighbours that are
+   consecutive candles of one episode count once), and read off how often target 1 came before the stop, long and short, shrunk toward the base rate so a lucky handful cannot look like a pattern.
+   It only counts when it has been proven.  The remembered history is cut by time into three parts: the first 55 % is memory only; on the next 20 % every state is judged using memory from before it, and a confidence
+   threshold is chosen there; on the last 25 % — never used for choosing — the same threshold must hold again: hit rate at or above MEM.minWin and net result after costs above zero with its interval.  Either the
+   gate passes for a timeframe and a target shape, or the engine raises nothing for that timeframe.  Nothing here predicts: it reports how often similar states ended well, and says when it has no evidence.
+   ================================================================ */
+const MEM={D:24,lags:[1,2,3,5,8,13,21,34],warm:100,stride:3,K:40,m:20,gap:6,profs:['a','c'],thetas:[.55,.58,.61,.64,.67],cut:{tr:.55,va:.75},thin:2,
+  minVal:40,minTest:30,minWin:.55,zVal:1.645,zTest:1.96,de:1.5,ttl:36*3600*1000,tiers:['DEEP','GOOD'],id:'MEM',name:'Pattern memory (measured)',
+  w:[.55,.55,.55,.55,.55,.55,.55,.55, 1,.8,1,.8, 1, 1, .8,.6,.6, .8,.6, .6,.6,.5,.5, .8],
+  names:['move 1 candle','move 2','move 3','move 5','move 8','move 13','move 21','move 34','position in 48-candle range','width of 48-candle range','position in 96-candle range','width of 96-candle range','volatility now vs 100 candles','volume now vs 48 candles','body','upper wick','lower wick','order-flow balance (3)','order-flow balance (12)','hour (sin)','hour (cos)','weekday (sin)','weekday (cos)','Bitcoin over 12 candles']};
+/* the state of series F at candle i (raw numbers, not yet scaled).  ref = the Bitcoin series of the same timeframe (or null).  null when there is not enough history. */
+function memFeat(F,i,ref){
+  if(!F||i<MEM.warm||i>=F.n) return null; const a=F.atr[i]; if(!(a>0)) return null;
+  const C=F.C,H=F.H,L=F.L,O=F.O,V=F.V,x=new Float32Array(MEM.D); let q=0;
+  for(let k=0;k<MEM.lags.length;k++) x[q++]=clip((C[i]-C[i-MEM.lags[k]])/a,-10,10);
+  for(const w of [48,96]){ let hi=-Infinity,lo=Infinity; for(let j=i-w+1;j<=i;j++){ if(H[j]>hi) hi=H[j]; if(L[j]<lo) lo=L[j]; } const r=hi-lo; x[q++]=r>0?(C[i]-lo)/r:.5; x[q++]=r>0?clip(Math.log(r/a),-3,6):0; }
+  let sa=0; for(let j=i-99;j<=i;j++) sa+=F.atr[j]; if(!(sa>0)) return null; x[q++]=clip(Math.log(a/(sa/100)),-2,2);
+  let sv=0; for(let j=i-47;j<=i;j++) sv+=V[j]; const mv=sv/48; x[q++]=mv>0?clip(Math.log(((V[i]+V[i-1]+V[i-2])/3+1e-12)/mv),-3,3):0;
+  const rg=H[i]-L[i]; x[q++]=rg>0?(C[i]-O[i])/rg:0; x[q++]=rg>0?(H[i]-Math.max(O[i],C[i]))/rg:0; x[q++]=rg>0?(Math.min(O[i],C[i])-L[i])/rg:0;
+  const dr=F.dr||[]; x[q++]=((dr[i]||0)+(dr[i-1]||0)+(dr[i-2]||0))/3; let s12=0; for(let j=i-11;j<=i;j++) s12+=dr[j]||0; x[q++]=s12/12;
+  const tc=F.c[i].time+(F.opt&&F.opt.tfSec||0), hh=(tc%86400)/86400*2*Math.PI, dd=((Math.floor(tc/86400)+4)%7)/7*2*Math.PI; x[q++]=Math.sin(hh); x[q++]=Math.cos(hh); x[q++]=Math.sin(dd); x[q++]=Math.cos(dd);
+  let b=0; if(ref&&ref!==F&&ref.n>13){ let lo=0,hi=ref.n-1,j=-1; const t=F.c[i].time; while(lo<=hi){ const m=(lo+hi)>>1; const tm=ref.c[m].time; if(tm===t){ j=m; break; } if(tm<t) lo=m+1; else hi=m-1; } if(j>=12&&ref.atr[j]>0) b=clip((ref.C[j]-ref.C[j-12])/ref.atr[j],-10,10); }
+  x[q++]=b; return x;
+}
+/* ---- the bank: every remembered state, per timeframe.  Rows are appended per series, then memFinal() scales them and fixes typed arrays. ---- */
+function memNew(){ return {tf:{},series:[],n:0}; }
+function memTf(B,tf){ let T=B.tf[tf]; if(!T){ T={tf,X:[],t:[],s:[],i:[],O:[],done:false}; B.tf[tf]=T; } return T; }
+/* add one series (finished candles of one market and timeframe).  Each state gets the result of a long and of a short for every target shape (win flag: 1 = target 1 before the stop, 0 = stop first, -1 = neither; net result in ATR after the cost). */
+function memAdd(B,tf,F,ref,sym,cat,costPct){
+  const T=memTf(B,tf), sec=STUDY.sec[tf]; if(!F||F.n<MEM.warm+STUDY.win+40) return 0; let si=B.series.findIndex(x=>x.sym===sym); if(si<0){ si=B.series.length; B.series.push({sym,cat:cat||'crypto'}); }
+  let n=0; for(let i=MEM.warm;i<=F.n-1-STUDY.win;i+=MEM.stride){
+    const x=memFeat(F,i,ref); if(!x) continue; const cost=(costPct/100)*F.C[i]/F.atr[i], o=[]; let ok=true;
+    for(let p=0;p<MEM.profs.length&&ok;p++) for(const d of [1,-1]){ const r=studyRaceV(F,i,d,STUDY.profiles[MEM.profs[p]],cost); if(!r){ ok=false; break; } o.push(r.w,r.v); }
+    if(!ok) continue; T.X.push(x); T.t.push(F.c[i].time+sec); T.s.push(si); T.i.push(i); T.O.push(o); n++;
+  }
+  T.done=false; B.n+=n; return n;
+}
+/* scale every feature (mean 0, spread 1, from this timeframe's own states), apply the weights, pack into typed arrays */
+function memFinal(B){
+  for(const tf in B.tf){ const T=B.tf[tf], N=T.X.length, D=MEM.D; if(T.done||!N) continue; const mu=new Float64Array(D), sd=new Float64Array(D);
+    for(let r=0;r<N;r++) for(let d=0;d<D;d++) mu[d]+=T.X[r][d]; for(let d=0;d<D;d++) mu[d]/=N;
+    for(let r=0;r<N;r++) for(let d=0;d<D;d++){ const e=T.X[r][d]-mu[d]; sd[d]+=e*e; } for(let d=0;d<D;d++){ sd[d]=Math.sqrt(sd[d]/N); if(!(sd[d]>1e-9)) sd[d]=0; }
+    const X=new Float32Array(N*D); for(let r=0;r<N;r++) for(let d=0;d<D;d++) X[r*D+d]=sd[d]>0?(T.X[r][d]-mu[d])/sd[d]*MEM.w[d]:0;
+    const Wt=new Float32Array(N*8); for(let r=0;r<N;r++) for(let k=0;k<8;k++) Wt[r*8+k]=T.O[r][k];
+    T.mu=mu; T.sd=sd; T.XS=X; T.WT=Wt; T.TT=Float64Array.from(T.t); T.SS=Uint8Array.from(T.s); T.II=Int32Array.from(T.i); T.N=N; T.X=null; T.O=null; T.t=null; T.s=null; T.i=null; T.done=true; }
+  return B;
+}
+/* scale one raw state the way the bank was scaled */
+function memScale(T,x){ const D=MEM.D, o=new Float32Array(D); for(let d=0;d<D;d++) o[d]=T.sd[d]>0?(x[d]-T.mu[d])/T.sd[d]*MEM.w[d]:0; return o; }
+/* the K most similar remembered states whose outcome was finished at time tq (their entry + the outcome window ≤ tq), de-clustered: of states of one series closer than MEM.gap candles only the closest is kept.
+   skip(row) lets the caller leave states out (the walk-forward leaves out nothing but the future; a market is never compared with its own overlapping window).  Returns [{r,d2}] nearest first. */
+function memNear(T,q,tq,K,secWin,skip){
+  const D=MEM.D, X=T.XS, N=T.N, TT=T.TT, M=K*10, bd=new Float64Array(M).fill(Infinity), bi=new Int32Array(M).fill(-1); let worst=Infinity, cnt=0;
+  for(let r=0;r<N;r++){
+    if(TT[r]+secWin>tq||(skip&&skip[T.SS[r]])) continue; let s=0, o=r*D; for(let d=0;d<D;d++){ const e=X[o+d]-q[d]; s+=e*e; if(s>=worst) break; }
+    if(s>=worst) continue;
+    let p=cnt<M?cnt:M-1; if(cnt<M) cnt++; while(p>0&&bd[p-1]>s){ bd[p]=bd[p-1]; bi[p]=bi[p-1]; p--; } bd[p]=s; bi[p]=r; if(cnt>=M) worst=bd[M-1];
+  }
+  const out=[], SS=T.SS, II=T.II;
+  for(let k=0;k<cnt&&out.length<K;k++){ const r=bi[k]; let near=false; for(let u=0;u<out.length;u++){ const o=out[u].r; if(SS[o]===SS[r]&&Math.abs(II[o]-II[r])<MEM.gap){ near=true; break; } } if(!near) out.push({r,d2:bd[k]}); }
+  return out;
+}
+/* what the neighbours say about one side (d = 1 long, -1 short) and one target shape (p = 0 / 1 = MEM.profs).  base = {w,v} over the memory (hit rate of target 1, mean net result) so the estimate is shrunk toward it. */
+function memRead(T,nb,d,p,base){
+  const n=nb.length; if(!n) return {n:0,p:base.w,ev:base.v,hits:0,lo:0};
+  const k=p*4+(d>0?0:2); let hits=0, sv=0; nb.forEach(x=>{ const w=T.WT[x.r*8+k], v=T.WT[x.r*8+k+1]; if(w===1) hits++; sv+=v; });
+  const pp=(hits+MEM.m*base.w)/(n+MEM.m), ev=(sv+MEM.m*base.v)/(n+MEM.m), ne=n+MEM.m, se=Math.sqrt(pp*(1-pp)/ne);
+  return {n,hits,raw:hits/n,p:pp,ev,lo:pp-1.645*se};
+}
+/* the base rates of the memory itself before time tcut (states whose outcome is finished by then) per side and shape */
+function memBase(T,tcut,secWin,skip){
+  const b=[]; for(let k=0;k<4;k++){ let n=0,w=0,v=0; for(let r=0;r<T.N;r++){ if(T.TT[r]+secWin>tcut||(skip&&skip[T.SS[r]])) continue; n++; if(T.WT[r*8+k*2]===1) w++; v+=T.WT[r*8+k*2+1]; } b.push({w:n?w/n:.5,v:n?v/n:0,n}); }
+  return {long:[b[0],b[2]],short:[b[1],b[3]]};
+}
+/* ---- the walk-forward: every sampled state of the validation and final parts is judged with memory from before it only ---- */
+function memWalkNew(B,tf,hold){
+  const T=B.tf[tf]; if(!T||!T.done||T.N<300) return null; const ts=Array.from(T.TT).sort((a,b)=>a-b), t1=ts[Math.floor(ts.length*MEM.cut.tr)], t2=hold?-Infinity:ts[Math.floor(ts.length*MEM.cut.va)], secWin=STUDY.win*STUDY.sec[tf];
+  let mask=null; if(hold){ mask=new Uint8Array(B.series.length); hold.forEach(i=>{ mask[i]=1; }); }              /* hold-out: these markets are strangers — their states are neither remembered nor used for the base rates */
+  const q=[]; for(let r=0;r<T.N;r++){ if(T.TT[r]<=t1+secWin) continue; if((T.II[r]/MEM.stride|0)%MEM.thin!==0) continue; if(mask&&!mask[T.SS[r]]) continue; q.push(r); }
+  return {tf,T,t1,t2,secWin,q,pos:0,res:[],mask,base:memBase(T,t1,secWin,mask)};
+}
+/* advance by up to n queries; true when finished.  Each result: {r, part:'va'|'te', sym, t, pick:[{d,p,pr,ev,w,v}]} for each target shape the best side's read and what then really happened */
+function memWalkStep(W,n){
+  const T=W.T, D=MEM.D; let c=0;
+  while(W.pos<W.q.length&&c<n){
+    const r=W.q[W.pos++]; c++; const q=T.XS.subarray(r*D,r*D+D), nb=memNear(T,q,T.TT[r],MEM.K,W.secWin,W.mask);       /* memory as it was when the state's candle closed: only states whose outcome was already finished */
+    if(nb.length<MEM.K*.6) continue;
+    const part=T.TT[r]<=W.t2?'va':'te', row={r,part,sym:T.SS[r],t:T.TT[r],pick:[]};
+    for(let p=0;p<MEM.profs.length;p++){ const L=memRead(T,nb,1,p,W.base.long[p]), S=memRead(T,nb,-1,p,W.base.short[p]), d=L.p>=S.p?1:-1, R=d>0?L:S, k=p*4+(d>0?0:2); row.pick.push({d,p:R.p,ev:R.ev,n:R.n,w:T.WT[r*8+k],v:T.WT[r*8+k+1]}); }
+    W.res.push(row);
+  }
+  if(W.pos>=W.q.length&&!W.ctl){ W.ctl={}; ['va','te'].forEach(part=>{ W.ctl[part]=MEM.profs.map((_,p)=>{ const o={}; [1,-1].forEach(d=>{ let s=0,m=0; W.res.forEach(x=>{ if(x.part!==part) return; s+=W.T.WT[x.r*8+p*4+(d>0?0:2)+1]; m++; }); o[d]=m?s/m:0; }); return o; }); }); }   /* what ANY state of that part would have earned long / short: the drift of the period, which must not be credited to the memory */
+  return W.pos>=W.q.length;
+}
+/* mean / interval of a list of net results (cases overlap, so the spread is widened by MEM.de) */
+function memStat(vs,z){ const n=vs.length; if(!n) return {n:0,mean:0,lo:0}; let s=0,s2=0; vs.forEach(v=>{ s+=v; s2+=v*v; }); const mean=s/n, va=n>1?Math.max(0,(s2-n*mean*mean)/(n-1)):0, se=Math.sqrt(va/n)*MEM.de; return {n,mean,lo:mean-z*se,se}; }
+function memGate(W,part,p,theta){
+  const rows=W.res.filter(x=>x.part===part&&x.pick[p].p>=theta), z=part==='va'?MEM.zVal:MEM.zTest, ctl=W.ctl[part][p];
+  const s=memStat(rows.map(x=>x.pick[p].v),z), l=memStat(rows.map(x=>x.pick[p].v-ctl[x.pick[p].d]),z); let w=0; rows.forEach(x=>{ if(x.pick[p].w===1) w++; });
+  s.win=rows.length?w/rows.length:0; s.lift=l.mean; s.liftLo=l.lo; s.rows=rows; return s;
+}
+/* the verdict of one timeframe: for each target shape the smallest threshold that holds on the validation part and must hold again on the final part */
+function memVerdict(W,B){
+  const out={tf:W&&W.tf,ok:false,gates:[],tried:0,passed:0,why:'',markets:{}}; if(!W){ out.why='not enough remembered states'; return out; }
+  const pass=(v,n)=>v.n>=n&&v.win>=MEM.minWin&&v.mean>0&&v.lo>0&&v.liftLo>0;          /* the picks must earn money AND more than any state of the same period would have (drift is not skill) */
+  for(let p=0;p<MEM.profs.length;p++){
+    let chosen=null; for(const th of MEM.thetas){ out.tried++; const v=memGate(W,'va',p,th); if(pass(v,MEM.minVal)){ chosen={th,v}; break; } }
+    const g={prof:MEM.profs[p],theta:chosen?chosen.th:null,val:chosen?{n:chosen.v.n,win:chosen.v.win,mean:chosen.v.mean,lo:chosen.v.lo,lift:chosen.v.lift}:null,test:null,ok:false,per:{}};
+    if(chosen){ const t=memGate(W,'te',p,chosen.th); g.test={n:t.n,win:t.win,mean:t.mean,lo:t.lo,lift:t.lift}; g.ok=pass(t,MEM.minTest); if(g.ok) out.passed++;
+      const per={}; t.rows.forEach(x=>{ const nm=B?B.series[x.sym].sym:String(x.sym); (per[nm]||(per[nm]=[])).push(x.pick[p].v); }); for(const k in per){ const st=memStat(per[k],1.28); g.per[k]={n:st.n,mean:st.mean}; } }
+    out.gates.push(g);
+  }
+  const ok=out.gates.filter(g=>g.ok); if(ok.length){ ok.sort((a,b)=>b.test.lo-a.test.lo); out.ok=true; out.best=ok[0].prof; } else out.why=out.gates.some(g=>g.theta!=null)?'a threshold held on the validation part but not on the final part it had not seen':'no confidence threshold held on the validation part';
+  return out;
+}
+/* which crypto markets are left out of the memory for the transfer test: every third one (deterministic) */
+function memHold(B){ const h=[]; let k=0; B.series.forEach((x,i)=>{ if(x.cat==='crypto'){ if(k%3===2) h.push(i); k++; } }); return h; }
+/* does the memory read markets it has never seen?  W = a walk with hold-out, gate = the confirmed gate of the timeframe (threshold and target shape chosen WITHOUT these markets' help on the other markets' validation).
+   Passing means the memory may be used on any crypto market of a good tier, not only on the ones it remembers. */
+function memTransferVerdict(W,gate){
+  if(!W||!gate) return {ok:false,n:0,why:'no walk'}; const p=MEM.profs.indexOf(gate.prof); if(!W.ctl) return {ok:false,n:0,why:'walk not finished'};
+  const rows=W.res.filter(x=>x.pick[p].p>=gate.theta), ctl=W.ctl.te[p], s=memStat(rows.map(x=>x.pick[p].v),MEM.zTest), l=memStat(rows.map(x=>x.pick[p].v-ctl[x.pick[p].d]),MEM.zTest); let w=0; rows.forEach(x=>{ if(x.pick[p].w===1) w++; });
+  const win=rows.length?w/rows.length:0, ok=rows.length>=MEM.minVal&&win>=MEM.minWin&&s.mean>0&&s.lo>0&&l.lo>0;
+  return {ok,n:rows.length,win,mean:s.mean,lo:s.lo,lift:l.mean,held:W.mask?Array.from(W.mask).reduce((a,b)=>a+b,0):0,why:ok?'':(rows.length<MEM.minVal?'too few cases on unseen markets ('+rows.length+')':'did not hold on markets left out of the memory')};
+}
+/* the whole learning: walk-forward over every timeframe in the bank.  Returns the memory's verdict per timeframe (synchronous — the runtime uses memWalkStep in slices instead) */
+function memLearnAll(B,tfs){ const out={}; (tfs||Object.keys(B.tf)).forEach(tf=>{ const W=memWalkNew(B,tf); if(!W){ out[tf]={tf,ok:false,why:'not enough remembered states',gates:[],tried:0,passed:0}; return; } while(!memWalkStep(W,500)); out[tf]=memVerdict(W,B); const gv=out[tf]; if(gv.ok){ const gate=gv.gates.find(g=>g.prof===gv.best&&g.ok), H=memHold(B), WH=H.length>=2?memWalkNew(B,tf,H):null; if(WH){ while(!memWalkStep(WH,500)); gv.transfer=memTransferVerdict(WH,gate); } else gv.transfer={ok:false,n:0,why:'too few crypto markets to leave some out'}; } }); return out; }
+/* compact verdict for storage (no per-state data) */
+function memPack(V,B,now){
+  const o={at:now||0,tfs:{},tried:0,passed:0,states:B?B.n:0,series:B?B.series.map(s=>s.sym):[]};
+  for(const tf in V){ const v=V[tf]; o.tried+=v.tried||0; o.passed+=v.passed||0; o.tfs[tf]={ok:!!v.ok,why:v.why||'',best:v.best||null,transfer:v.transfer||null,gates:(v.gates||[]).map(g=>({prof:g.prof,theta:g.theta,ok:g.ok,val:g.val,test:g.test,per:g.per||{}}))}; }
+  o.luck=Math.round(o.tried*.05*.025*100)/100; return o;
+}
+function memState(Mv,now){
+  if(!Mv||!Mv.at) return {state:'none',txt:'the memory has not been built yet'};
+  const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok); if(!ok.length) return {state:'empty',txt:'no timeframe held up on history the memory had not seen',ok:[]};
+  if((now||0)-Mv.at>MEM.ttl) return {state:'expired',txt:'the verdict is older than '+Math.round(MEM.ttl/3600000)+' hours and must be learned again',ok};
+  return {state:'active',txt:ok.length+' timeframe'+(ok.length===1?'':'s')+' confirmed: '+ok.join(', '),ok};
+}
+/* the reading of one market's newest finished candle (F) against the memory — whether or not the timeframe is confirmed (the finder in the Lab shows it either way).  p = target shape index. */
+function memLook(B,tf,F,ref,tq,p){
+  if(!B||!B.tf[tf]||!B.tf[tf].done||!F) return null; const T=B.tf[tf], secWin=STUDY.win*STUDY.sec[tf], x=memFeat(F,F.n-1,ref); if(!x) return null; p=p||0;
+  const q=memScale(T,x), nb=memNear(T,q,tq,MEM.K,secWin); if(nb.length<MEM.K*.6) return null; const base=memBase(T,tq,secWin), L=memRead(T,nb,1,p,base.long[p]), S=memRead(T,nb,-1,p,base.short[p]), d=L.p>=S.p?1:-1, R=d>0?L:S;
+  return Object.assign(memDescribe(T,B,nb,d,p),{raw:x,q,dir:d,p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,rawRate:R.raw,long:L,short:S,base:{long:base.long[p],short:base.short[p]}});
+}
+/* a live reading for a signal: only for a confirmed timeframe, with the confirmed target shape, and only when the market's own confidence clears the threshold the validation chose.  null otherwise. */
+function memLive(B,Mv,tf,F,ref,tq,sym){
+  if(!Mv||!Mv.tfs[tf]||!Mv.tfs[tf].ok) return null; const gate=Mv.tfs[tf].gates.find(g=>g.prof===Mv.tfs[tf].best&&g.ok); if(!gate) return null;
+  const pr=gate.per&&sym&&gate.per[sym]; if(pr&&pr.n>=15&&pr.mean<0) return {veto:'this market\'s own results on the final part were negative ('+pr.n+' cases)'};      /* the memory is allowed to fail on a market it does not suit */
+  const R=memLook(B,tf,F,ref,tq,MEM.profs.indexOf(gate.prof)); if(!R) return null; R.prof=gate.prof; R.theta=gate.theta; R.pass=R.p>=gate.theta; return R;
+}
+/* who the neighbours are: markets and dates, and what a trade from there would have done */
+function memDescribe(T,B,nb,d,p){
+  const k=p*4+(d>0?0:2), bySym={}, near=nb.slice(0,8).map(x=>({sym:B.series[T.SS[x.r]].sym,t:T.TT[x.r],d2:x.d2,w:T.WT[x.r*8+k],v:T.WT[x.r*8+k+1]}));
+  nb.forEach(x=>{ const s=B.series[T.SS[x.r]].sym; bySym[s]=(bySym[s]||0)+1; }); return {near,bySym,spread:nb.length?Math.sqrt(nb.reduce((a,x)=>a+x.d2,0)/nb.length):0};
+}
+function memTxt(R,tf){ const f=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2), top=Object.keys(R.bySym).sort((a,b)=>R.bySym[b]-R.bySym[a]).slice(0,4).map(s=>s.replace(/USDT$|USDC$/,'')+' '+R.bySym[s]).join(', ');
+  return 'similar to '+R.n+' remembered states ('+top+') — target 1 came before the stop in '+f(R.raw)+' of them (shrunk estimate '+f(R.p)+', lower bound '+f(R.lo)+'), average '+g(R.ev)+' ATR per trade after costs'; }
+function memEvidence(Mv,tf){ const v=Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok), f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
+  return 'this timeframe was confirmed on history the memory had not seen: '+g.test.n+' cases at confidence '+f(g.theta)+' or more, target 1 first in '+f(g.test.win)+', average '+z(g.test.mean)+' ATR per trade after costs (chosen on '+g.val.n+' earlier cases, '+f(g.val.win)+')'; }
+if(typeof module!=='undefined') module.exports={MEM,memHold,memTransferVerdict,memLook,memFeat,memNew,memAdd,memFinal,memScale,memNear,memRead,memBase,memWalkNew,memWalkStep,memStat,memGate,memVerdict,memLearnAll,memPack,memState,memLive,memDescribe,memTxt,memEvidence};
+
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
    SIGNAL REGISTRY · OUTCOME SIMULATION · CALIBRATION · PERFORMANCE (pure, no DOM)
@@ -6531,7 +6890,7 @@ function newTrade(sig,opt){
   opt=opt||{}; const p=sig.plan;
   return {id:sig.id,sym:sig.sym,dir:sig.dir,tSig:sig.t,state:'PENDING',sl:p.sl,tps:p.tps.map(x=>x.p),tpR:p.tps.map(x=>x.r),stop:p.sl,
     entry:null,risk:null,riskPct:null,R:0,rem:1,hit:[0,0,0],mfe:0,mae:0,bars:0,tOpen:null,tClose:null,exitPx:null,outcome:null,exitWhy:null,
-    maxBars:opt.maxBars||(typeof holdFor==='function'?holdFor(sig.tf):TRK.maxBars),costPct:opt.costPct==null?costFor(sig.tier):opt.costPct,fund:fin(sig.fund)?sig.fund:null,trail:opt.trail==null?TRK.trail:opt.trail};
+    maxBars:opt.maxBars||(sig.hold>0?Math.round(sig.hold):null)||(typeof holdFor==='function'?holdFor(sig.tf):TRK.maxBars),costPct:opt.costPct==null?costFor(sig.tier):opt.costPct,fund:fin(sig.fund)?sig.fund:null,trail:opt.trail==null?TRK.trail:opt.trail};
 }
 function closeTrade(tr,t,px,why,code){
   tr.state='CLOSED'; tr.tClose=t; tr.exitPx=px; tr.exitWhy=why; tr.closeCode=code||null;   // closeCode: STOP_LOSS | BREAKEVEN_STOP | TRAILING_STOP | ALL_TARGETS | TIME_EXIT
@@ -6672,7 +7031,7 @@ function calibration(trades){
   const out={};
   ['live','backtest'].forEach(src=>{
     const rows=CAL_EDGES.slice(0,-1).map((_,i)=>({i,label:calLabel(i),n:0,w:0,sumR:0}));
-    trades.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED'&&(t.src||'live')===src).forEach(t=>{ const r=rows[calBucket(t.score)]; r.n++; if(t.hit[0]) r.w++; r.sumR+=t.R; });
+    trades.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED'&&t.eng!=='PLAY'&&t.eng!=='MEM'&&(t.src||'live')===src).forEach(t=>{ const r=rows[calBucket(t.score)]; r.n++; if(t.hit[0]) r.w++; r.sumR+=t.R; });
     rows.forEach(r=>{ const ci=wilsonCI(r.w,r.n); r.rate=r.n?r.w/r.n:null; r.lo=ci[0]; r.hi=ci[1]; r.exp=r.n?r.sumR/r.n:null; });
     out[src]=rows; });
   return out;
@@ -6752,7 +7111,25 @@ Registry.prototype.trades=function(src){ return this.sigs.map(s=>s.trade).filter
 Registry.prototype.dump=function(){ return JSON.stringify({seq:this.seq,sigs:this.sigs,alerts:this.alerts,lastKey:this.lastKey}); };
 Registry.prototype.load=function(txt){ try{ const o=JSON.parse(txt); this.seq=o.seq||0; this.sigs=o.sigs||[]; this.alerts=o.alerts||[]; this.lastKey=o.lastKey||{}; return true; }catch(e){ return false; } };
 
-if(typeof module!=='undefined') module.exports={postStats,postVerdict,stepPost,postText,postMinutes,kellyFraction,TRK,costFor,isOos,foldPerf,chrono,newTrade,stepTrade,simulateTrade,newAlert,stepAlert,alertThreshold,alertHit,perf,groupPerf,alertStats,calibration,confidenceFor,calBucket,calLabel,paperAccount,monteCarlo,Registry,maxDrawdownR,CAL_EDGES};
+/* ---------------- NO-SKILL BASELINE: is a win rate skill, or only the shape of the targets? ----------------
+   A coin-flip entry (no information at all) reaches a target that sits t away before a stop that sits s away with probability about s / (s + t): a target 3 stops away is reached by chance only ~25 % of the time,
+   a target 1.2 stops away ~45 %.  So "25 % wins" can be pure chance when target 1 is far, and "60 % wins" can be no skill when target 1 is close.  The honest question is the DIFFERENCE between the real hit rate and this baseline.
+   baseline for a closed trade = 1 / (1 + tpR[0]) with tpR[0] the target-1 distance in stops AT THE FILL (a driftless market, no time limit: an approximation, stated as one).
+   verdict: z = (hits − Σp) / sqrt(Σp(1−p)); 'above' / 'below' at |z| ≥ 1.645, 'same' otherwise, 'few' under 30 trades. */
+function noSkill(trades){
+  const T=(trades||[]).filter(t=>t&&t.state==='CLOSED'&&t.outcome!=='MISSED'&&t.tpR&&t.tpR[0]>0), n=T.length; if(!n) return {n:0};
+  let sp=0,sv=0,k=0,cost=0,r1=0; T.forEach(t=>{ const p=1/(1+t.tpR[0]); sp+=p; sv+=p*(1-p); if(t.hit&&t.hit[0]) k++; cost+=(t.costR||0)+(t.fundR||0); r1+=t.tpR[0]; });
+  const z=sv>0?(k-sp)/Math.sqrt(sv):0;
+  return {n,hits:k,actual:k/n,base:sp/n,diff:k/n-sp/n,z,avgTp1R:r1/n,costR:cost/n,verdict:n<30?'few':z>=1.645?'above':z<=-1.645?'below':'same'};
+}
+/* the closed live trades as plain CSV text (one row each) — so the real outcomes can be pasted and analysed outside the app */
+const CSV_COLS=['time','sym','tf','side','class','engine','htf','parent','tier','grade','entry','stop','tp1R','tp2R','riskPct','outcome','exit','R','grossR','costR','mfeR','maeR','minutes','afterStop'];
+function tradesCsv(trades){
+  const q=v=>{ if(v==null||v!==v) return ''; const s=String(v); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; }, r=(x,d)=>x==null||!isFinite(x)?'':Math.round(x*Math.pow(10,d))/Math.pow(10,d);
+  const rows=(trades||[]).filter(t=>t&&t.state==='CLOSED'&&t.outcome!=='MISSED').sort((a,b)=>(a.tOpen||a.tSig||0)-(b.tOpen||b.tSig||0)).map(t=>[t.tSig?new Date(t.tSig*1000).toISOString().slice(0,16):'',t.sym,t.tf,t.dir>0?'LONG':'SHORT',t.cls,t.eng,t.htf,t.parent,t.tier,t.grade,r(t.entry,8),r(t.sl,8),r(t.tpR&&t.tpR[0],2),r(t.tpR&&t.tpR[1],2),r(t.riskPct,3),t.outcome,t.closeCode,r(t.R,2),r(t.Rgross,2),r(t.costR,2),r(t.mfe,2),r(t.mae,2),t.bars,t.post&&t.post.done?t.post.v:''].map(q).join(','));
+  return [CSV_COLS.join(',')].concat(rows).join('\n');
+}
+if(typeof module!=='undefined') module.exports={noSkill,tradesCsv,postStats,postVerdict,stepPost,postText,postMinutes,kellyFraction,TRK,costFor,isOos,foldPerf,chrono,newTrade,stepTrade,simulateTrade,newAlert,stepAlert,alertThreshold,alertHit,perf,groupPerf,alertStats,calibration,confidenceFor,calBucket,calLabel,paperAccount,monteCarlo,Registry,maxDrawdownR,CAL_EDGES};
 
 /* ===== src/backend/mi_audit.js ===== */
 'use strict';
@@ -6772,7 +7149,7 @@ const AUDIT={open:[],done:[],openCap:160,doneCap:600,seq:0,minN:20,edge:.15,adde
 const AUDIT_GROUPS={
   htf:'Higher-timeframe structure opposed', late:'Late long on a pumped coin', tier:'Conviction below the preset', prec:'Precision mode (second confirmation)', lead:'BTC moving against the trade',
   micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum',
-  struct:'Structure above the timeframe opposed (structure first)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
+  struct:'Structure above the timeframe opposed (structure first)', play:'Playbook setup followed in shadow (not issued)', src:'Engine not measured — held back by "measured signals only" mode', mem:'Pattern-memory reading followed in shadow (not issued)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
   cost:'Stop too close — costs eat the risk',
   raid:'Raid first — unraided liquidity inside the stop range',
   guard:'Accuracy guard — held back after a string of stop-losses',
@@ -6783,7 +7160,7 @@ function auditAdd(sig,rec,dir,tf,grp,why){
   const k=rec.sym+'|'+dir+'|'+tf+'|'+grp; if(AUDIT.open.some(x=>x.k===k)){ AUDIT.deduped++; return false; }
   if(AUDIT.open.length>=AUDIT.openCap){ AUDIT.dropped++; return false; }
   const s=typeof sig==='function'?sig():sig, p=s&&s.plan; if(!p||!isFinite(p.sl)||!p.tps||p.tps.length<3||!p.tps.every(x=>x&&isFinite(x.p))) return false;
-  const sh={id:'sh'+(++AUDIT.seq),sym:rec.sym,dir,t:s.t,tf,tier:s.tier,fund:s.fund,plan:{sl:p.sl,tps:p.tps}};
+  const sh={id:'sh'+(++AUDIT.seq),sym:rec.sym,dir,t:s.t,tf,tier:s.tier,fund:s.fund,plan:{sl:p.sl,tps:p.tps},hold:s.hold};
   const tr=newTrade(sh); tr.tf=tf; AUDIT.open.push({k,grp,why:String(why||'').slice(0,140),sym:rec.sym,dir,tf,cls:s.cls||null,grade:s.grade||null,uq:s.uq?s.uq.score:null,cat:rec.cat||'crypto',t:s.t,tr}); AUDIT.added++; return true;
 }
 /* one finished 1-minute candle of a market */
@@ -7441,7 +7818,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={guard:'auto',edge:'auto',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={guard:'auto',edge:'auto',play:'auto',mem:'auto',source:'all',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -7573,7 +7950,9 @@ function evalTf(rec,id){
   T[id]=tC; DIAG.tfScan++;
   const sc=tfScan(id,candles,bars,L,ctxFor(rec)); (rec.tfEv||(rec.tfEv={}))[id]=sc; if(!sc.ok) return; sc.at=now;
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F){ const lr=loneRecord(id,rp.F,rp.t,TFSIG.sec[id]); if(lr){ (rec.lone||(rec.lone={}))[id]=lr; GB.t=0; } } }catch(e){ ERR++; MK.lastErr=e; }   /* the unabsorbed-liquidity map reads the same features: no second pass over the candles */
-  try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F&&id!=='1m') edgeObserve(EDGE_ST,rec.sym,id,rp.F,now); }catch(e){ ERR++; MK.lastErr=e; }       /* the edge study (mi_edge.js): what did the market do after the raids / breaks it has already shown?  Read-only. */
+  try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F&&id!=='1m') edgeObserve(EDGE_ST,rec.sym,id,rp.F,now); }catch(e){ ERR++; MK.lastErr=e; }
+  try{ playScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }
+  try{ memScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                       /* the pattern memory (mi_memory.js): what followed the most similar past states of this market */                       /* the playbook (mi_play.js): proven setups on the newest finished candle */       /* the edge study (mi_edge.js): what did the market do after the raids / breaks it has already shown?  Read-only. */
   const W=tfWhyBox(id); W.scan++;
   try{ [1,-1].forEach(dir=>{ const d=sc.dirs[dir]; if(!d||d.forming) return; TFCUR={rec,dir}; DIAG.tfHit++; W.hit++; if(!d.ok){ (d.wait||[]).slice(0,3).forEach(w=>tfWhy(id,w)); if(!(SET.flow!=='strict'&&d.g&&gateWaiver(d.g).ok)) return; W.softPass=(W.softPass||0)+1; } else{ DIAG.tfGate++; W.pass++; } tryConfirmTf(rec,dir,id,sc,false); }); }finally{ TFCUR=null; }
 }
@@ -7845,6 +8224,8 @@ function tryConfirm(rec,dir,again){
 /* single entry point: registry (idempotent by id) → host hook → persistence. Dashboard cards, the feed and the API are all derived from REG.sigs, so they cannot disagree. */
 function emitSignal(sig,rec){
   if(!sig.cat) sig.cat=(rec&&rec.cat)||'crypto';
+  /* "measured only" (Settings → Signal source): the engines whose hit rate has not been proven on history are followed in the audit but issue nothing; the Playbook and the Pattern memory (and the test signal) still do */
+  if(SET.source==='measured'&&sig.mode!=='PLAYBOOK'&&sig.mode!=='MEMORY'&&sig.preset!=='TEST'){ DIAG.srcBlock=(DIAG.srcBlock||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,sig.dir,sig.tf||presetTf(sig.preset),'src','measured-only mode: this engine is not measured'); }catch(e){ ERR++; MK.lastErr=e; } } return null; }
   const s=REG.add(sig,sig.preset||SET.preset); if(s!==sig) return s;
   DIAG.issued++; hook('signal',s,rec); hook('persist'); return s;
 }
@@ -7975,6 +8356,163 @@ async function resumeOpen(){
   hook('persist');
 }
 
+/* ---------------- history study (mi_study.js): real exchange history of the markets the trader named, studied on THIS device ---------------- */
+const STUDY_WANT=['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','AVAX','LINK','LTC','DOT'], STUDY_PAGES={'5m':2,'15m':2,'1h':3,'4h':2}, LS_STUDY='orbit17_study1';
+const STUDYC={running:false,rep:null,msg:''};
+try{ const x=JSON.parse(localStorage.getItem(LS_STUDY)||'null'); if(x&&x.pool&&x.rules) STUDYC.rep=x; }catch(e){}
+/* the markets: the named crypto coins (Binance futures first, then Bybit, then spot) and up to 6 metals / indices / energy contracts that the scanner knows */
+function studyPick(){
+  const recs=[...MK.syms.values()], rank=v=>v==='F'?0:v==='B'?1:2, out=[], seen=new Set();
+  STUDY_WANT.forEach(b=>{ const c=recs.filter(x=>stripMult(String(x.base||''))===b&&x.cat==='crypto').sort((x,y)=>rank(x.venue)-rank(y.venue)||y.q24-x.q24)[0]; if(c&&!seen.has(c.sym)){ seen.add(c.sym); out.push(c); } });
+  const o=c=>c==='metal'?0:c==='energy'?1:2, nm={metal:4,energy:3,index:1}, cn={};      /* gold / silver first, then oil and gas, then one index — every one of them gets its own memory */
+  recs.filter(x=>x.cat==='metal'||x.cat==='index'||x.cat==='energy').sort((x,y)=>o(x.cat)-o(y.cat)||rank(x.venue)-rank(y.venue)||y.q24-x.q24).filter(x=>{ cn[x.cat]=(cn[x.cat]||0)+1; return cn[x.cat]<=nm[x.cat]; }).forEach(c=>{ if(!seen.has(c.sym)){ seen.add(c.sym); out.push(c); } });
+  return out;
+}
+/* finished candles of one timeframe, paged backwards (Binance futures 1500 per page, Bybit / spot 1000) */
+async function studyFetch(rec,tf,pages){
+  const sec=STUDY.sec[tf], lim=rec.venue==='F'?1500:1000, now=nowSec(); let all=[], endMs=null;
+  for(let p=0;p<pages;p++){
+    let bars;
+    if(rec.venue==='B'){ const iv={'5m':'5','15m':'15','1h':'60','4h':'240'}[tf]; const res=await jget(NET.bybit+'/v5/market/kline?category=linear&symbol='+rec.sym+'&interval='+iv+'&limit=1000'+(endMs?'&end='+endMs:''),'B',1,2); bars=bybitKlines(res); }
+    else{ const base=rec.venue==='F'?NET.fapi+'/fapi/v1/klines':NET.spot+'/api/v3/klines'; const k=await jget(base+'?symbol='+rec.sym+'&interval='+tf+'&limit='+lim+(endMs?'&endTime='+endMs:''),rec.venue,rec.venue==='F'?10:2,2); bars=k.map(parseKline); }
+    bars.sort((a,b)=>a.t-b.t); if(!bars.length) break; if(all.length&&bars[0].t>=all[0].t) break;
+    all=bars.concat(all); endMs=bars[0].t*1000-1; if(bars.length<lim*.6) break; await sleep(120);
+  }
+  const seen=new Set(); return all.filter(b=>{ if(b.t+sec>now+1||seen.has(b.t)) return false; seen.add(b.t); return true; }).sort((a,b)=>a.t-b.t);
+}
+async function studyRun(prog){
+  if(STUDYC.running) return {ok:false,error:'already running'}; STUDYC.running=true;
+  try{
+    const picks=studyPick(); if(!picks.length) return {ok:false,error:'No markets are loaded yet — wait until the scanner has started, then try again.'};
+    const A=studyNew(), MB=memNew(), FB={}, cov=[], names=[]; let k=0, failed=0;       /* MB: the pattern memory is built from the very same candles — no extra download */
+    for(const rec of picks){
+      k++; prog('Downloading '+rec.sym+' ('+k+' of '+picks.length+')…'); const F={}, nn={}; let first=Infinity, last=0;
+      for(const tf of STUDY.tfs){
+        try{ const bars=await studyFetch(rec,tf,STUDY_PAGES[tf]); if(bars.length>=STUDY.warm+STUDY.win+40){ F[tf]=buildFeatures(toCandles(bars),{tfSec:STUDY.sec[tf]}); nn[tf]=bars.length; first=Math.min(first,bars[0].t); last=Math.max(last,bars[bars.length-1].t); } }
+        catch(e){ failed++; mlog('History study: '+rec.sym+' '+tf+' could not be downloaded ('+(e&&e.message)+')','warn'); }
+      }
+      prog('Studying '+rec.sym+' ('+k+' of '+picks.length+')…'); await sleep(0);
+      const cost=studyCost(rec.sym,rec.cat), tfs=Object.keys(F); if(!tfs.length){ cov.push({sym:rec.sym,n:{},days:0}); continue; }
+      const isBtc=stripMult(String(rec.base||''))==='BTC'&&rec.cat==='crypto'; if(isBtc) tfs.forEach(tf=>{ FB[tf]=F[tf]; });
+      tfs.forEach(tf=>{ studyAdd(A,studyCollect(F[tf],tf,F[STUDY.htf[tf]],cost),rec.sym); try{ memAdd(MB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } });   /* pooled counters and the per-market counters in one pass */
+      names.push(rec.sym); cov.push({sym:rec.sym,n:nn,days:Math.round((last-first)/86400)});
+    }
+    if(!A.recs) return {ok:false,error:'Not enough history could be downloaded'+(failed?' ('+failed+' requests failed — the exchange may be refusing or rate-limiting; try again in a minute)':'')+'.'};
+    const rep=studyReport(A,names,{at:Date.now(),syms:cov}); STUDYC.rep=rep; try{ localStorage.setItem(LS_STUDY,JSON.stringify(rep)); }catch(e){}
+    return {ok:true,rep,bank:MB};
+  }catch(e){ return {ok:false,error:(e&&e.message)||String(e)}; }
+  finally{ STUDYC.running=false; }
+}
+/* ---------------- PLAYBOOK (mi_play.js): the self-learning engine ----------------
+   The study above runs by itself (a few minutes after start, then every PLAYC.every hours, and again after a failed attempt); what held up on history that did not choose it becomes the playbook;
+   the newest finished candle of every scanned market is matched against it; a match becomes a signal of engine "PLAY" with the stop and targets the rule was tested with.
+   SET.play: 'auto' (learn + issue signals), 'shadow' (learn + follow what it WOULD issue in the audit, issue nothing), 'off'. */
+const LS_PLAY='orbit17_play1';
+const PLAYC={P:null,learning:false,tried:0,lastTry:0,every:12*3600*1000,retry:20*60*1000,msg:'',seen:0,match:0,issued:0,held:0,conflict:0,stale:0,lastIssue:null};
+try{ const x=JSON.parse(localStorage.getItem(LS_PLAY)||'null'); if(x&&x.rules&&x.at) PLAYC.P=x; }catch(e){}
+function playLearnNow(rep){ const P=playLearn(rep,Date.now()); PLAYC.P=P; try{ localStorage.setItem(LS_PLAY,JSON.stringify(P)); }catch(e){} hook('persist'); return P; }
+function playStatus(){ const st=playState(PLAYC.P,Date.now()), rs=PLAYC.P&&PLAYC.P.rules||[]; return Object.assign({},st,{rules:rs,P:PLAYC.P,mode:SET.play||'auto',learning:PLAYC.learning,msg:PLAYC.msg,seen:PLAYC.seen,match:PLAYC.match,issued:PLAYC.issued,held:PLAYC.held,conflict:PLAYC.conflict,stale:PLAYC.stale,lastIssue:PLAYC.lastIssue,nextIn:PLAYC.P?Math.max(0,PLAYC.every-(Date.now()-PLAYC.P.at)):0}); }
+/* learn now (the Lab button) or when due (the timer) */
+async function playLearnRun(prog){
+  if(PLAYC.learning||STUDYC.running) return {ok:false,error:'a study is already running'};
+  PLAYC.learning=true; PLAYC.lastTry=Date.now(); PLAYC.msg='learning from real history…';
+  try{ const r=await studyRun(prog||(m=>{ PLAYC.msg=m; })); if(!r.ok){ PLAYC.msg='the last attempt failed: '+r.error; return r; }
+    const P=playLearnNow(r.rep); PLAYC.msg=P.ok?'learned '+P.rules.length+' rule'+(P.rules.length===1?'':'s'):'nothing held up — '+P.why;
+    let Mv=null; if(r.bank&&SET.mem!=='off'){ MEMC.learning=true; try{ Mv=await memLearnRun(r.bank,prog||(m=>{ PLAYC.msg=m; })); }catch(e){ MEMC.msg='the memory could not be judged: '+((e&&e.message)||e); mlog(MEMC.msg,'warn'); } finally{ MEMC.learning=false; } }
+    return {ok:true,rep:r.rep,P,Mv}; }
+  catch(e){ PLAYC.msg='the last attempt failed: '+((e&&e.message)||e); return {ok:false,error:PLAYC.msg}; }
+  finally{ PLAYC.learning=false; }
+}
+function playTick(){
+  if(SET.play==='off'||PLAYC.learning||STUDYC.running||!RUN.on) return;
+  const now=Date.now(), due=!PLAYC.P||now-PLAYC.P.at>=PLAYC.every||(SET.mem!=='off'&&MEMC.loaded&&!MEMC.B)||(SET.mem!=='off'&&MEMC.Mv&&now-MEMC.Mv.at>=PLAYC.every), ready=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated).length>=30;
+  if(!due||!ready||now-PLAYC.lastTry<PLAYC.retry) return;
+  playLearnRun().catch(()=>{});
+}
+/* the higher-timeframe series of the study (5m → 1h, 15m → 4h, 1h → 4h) built from the candles the scanner already holds; cached per market until a new higher candle closes */
+function playHtfF(rec,id){
+  const hid=STUDY.htf[id]; if(!hid) return null; const c=tfCandlesFor(rec,hid); if(!c||c.length<60) return null; const t=c[c.length-1].t, ch=rec._pbh||(rec._pbh={}), x=ch[hid];
+  if(x&&x.t===t) return x.F; const F=buildFeatures(toCandles(c),{tfSec:STUDY.sec[hid]}); ch[hid]={t,F}; return F;
+}
+function playScan(rec,id,sc){
+  if(SET.play==='off'||!PLAYC.P||STUDY.tfs.indexOf(id)<0) return; const stt=playState(PLAYC.P,Date.now()); if(stt.state!=='active') return;
+  const rules=PLAYC.P.rules.filter(r=>r.tf===id); if(!rules.length) return;
+  const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||PLAY.tiers.indexOf(M.tier)<0||rec.stale) return;
+  PLAYC.seen++; const m=playMatch(F,id,playHtfF(rec,id),rules); if(m.conflict){ PLAYC.conflict++; return; } if(!m.best) return; PLAYC.match++;
+  const bars=rec.bars, L=bars.length-1, dir=m.best.dir, rule=m.best.rule, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, txt=playTxt(rule), ev8=playEvidence(rule), prof=STUDY.profiles[rule.prof];
+  studyEmit(rec,id,sc,F,dir,slip,M,{C:PLAYC,eid:PLAY.id,name:PLAY.name,mode:'PLAYBOOK',cluster:'PLAY',grp:'play',lbl:'playbook',tag:'Playbook',tags:['Playbook','Measured edge',PLAY.txt[rule.k]||rule.k],whyK:{k:'play',name:'Playbook rule'},txt,ev8,strength:rule.teWin,prof,planRule:rule,
+    meta:{rule:rule.k+'|'+rule.tf+'|'+(rule.cond||'-')+'|'+rule.prof},gates:['Playbook rule: '+txt,ev8],shadow:SET.play==='shadow',
+    extra:{playRule:{k:rule.k,tf:rule.tf,cond:rule.cond,prof:rule.prof,teN:rule.teN,teWin:rule.teWin,teNet:rule.teNet}},last:x=>{ PLAYC.lastIssue=x; }});
+}
+/* one signal from a measured source (the playbook's rule or the pattern memory's reading): the plan is the one the source was tested with, and every protection the other signals pass applies — shield, cost, accuracy guard, duplicates, tier */
+function studyEmit(rec,id,sc,F,dir,slip,M,I){
+  const C=I.C, bars=rec.bars, L=bars.length-1, px=bars[L].c, prev=TFCUR; TFCUR={rec,dir};
+  try{
+    if(!(Math.abs(slip)<=.3)){ C.stale++; tfWhy(id,I.lbl+': price has already moved '+slip.toFixed(1)+' ATR since the setup candle'); return; }     /* the source was tested with an entry at the setup candle's close */
+    const pk=TFSIG.key[id], t=bars[L].t+60, why=REG.why(rec.sym,dir,pk,t); if(why) return;
+    const pl=playPlan(F,dir,{prof:I.planRule.prof,tf:id},px); if(!pl) return; pl.liq10=liqPrice(px,dir,10); pl.liq25=liqPrice(px,dir,25);
+    const ev=sc.ev, hc=htfCheck(rec.htf&&rec.htf.ok?rec.htf:null,dir), ctx=ctxFor(rec), prof=I.prof;
+    const eg={id:I.eid,stage:'CONFIRMED',dir,name:I.name,setup:I.txt,cluster:I.cluster,strength:I.strength,evidence:[I.ev8],inval:pl.sl,entry:null,tgt:null,age:0,live:false,meta:I.meta};
+    const sig=Object.assign({sym:rec.sym,dir,t,px,preset:pk,score:Math.round(I.strength*100),fams:1,stage:3,label:I.txt,mode:I.mode,tf:id,eng:eg,engN:1,engines:[eg],etype:I.tag+' · '+I.txt,etags:I.tags,
+      sess:sessionOf(t),regime:regimeOf(ev),grade:I.strength>=.62?'A':'B',fund:fin(rec.fund)?rec.fund:null,htfTag:hc.align,htf:hc,plan:pl,hold:pl.hold,
+      why:[{k:I.whyK.k,name:I.whyK.name,txt:I.ev8,s:I.strength}],against:[],pen:[],man:{risk:ev.man?ev.man.risk:0,level:ev.man?ev.man.level:'LOW',flags:ev.man?ev.man.flags.map(f=>f.txt):[]},
+      gates:I.gates.map(x=>({ok:true,txt:x})).concat([{ok:true,txt:'Stop and targets are the ones this was tested with: '+prof.txt+'; half is taken at target 1, then the stop moves to the entry'},{ok:true,txt:'The state is that of the newest finished '+id+' candle; price has moved '+(slip>=0?'+':'')+slip.toFixed(2)+' ATR since its close'}]),
+      known:[],top:[],cond:BTC_COND(ctx&&ctx.btc15),tier:M.tier,facts:{},wyckoff:null,cls:'A',src:'live',venue:rec.venue,exch:rec.venue==='B'?'BYBIT':'BINANCE',prio:prioTag(rec,dir),tfT:sc.t,
+      invalidation:(dir>0?'a close below ':'a close above ')+pf(pl.sl)+' (the stop this was tested with)'},I.extra);
+    const hold=(grp,whyTxt)=>{ C.held++; tfWhy(id,I.lbl+': '+whyTxt); if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,id,grp,whyTxt); }catch(e){ ERR++; MK.lastErr=e; } } };
+    if(I.shadow){ C.held++; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,id,I.grp,'shadow: '+I.txt); }catch(e){ ERR++; MK.lastErr=e; } } return; }
+    { const sm=SET.shield||'guard'; let sh=null; if(sm!=='off'){ try{ sh=shieldOf(rec,dir); if(sh){ sig.shield=shieldCompact(sh,dir); if(sm!=='tag') sig.sizeMul=Math.max(.2,Math.round(sh.mul*20)/20); } }catch(e){ ERR++; MK.lastErr=e; sh=null; } }
+      const gt=sh?shieldGate(sh,dir,sm):null; if(gt&&gt.hard){ DIAG.shieldBlock=(DIAG.shieldBlock||0)+1; hold('shield',gt.hard); return; } }
+    { const mc=SET.maxCostR==null?.35:SET.maxCostR; if(pl.riskPct>0){ const cr=costFor(sig.tier)/pl.riskPct; sig.costR=Math.round(cr*100)/100; if(mc>0&&cr>mc){ hold('cost','the stop is only '+pl.riskPct.toFixed(2)+'% away and a round trip costs about '+costFor(sig.tier).toFixed(2)+'%'); return; } } }
+    { const gd=guardNow(); if(guardBlocks(gd,sig.cls)){ DIAG.guardBlock=(DIAG.guardBlock||0)+1; hold('guard','accuracy guard — '+gd.short); return; } }
+    DIAG.tfIssued++; tfWhyBox(id).issued++; C.issued++; I.last({sym:rec.sym,dir,tf:id,t:nowSec(),txt:I.txt}); emitSignal(sig,rec);
+  }catch(e){ ERR++; MK.lastErr=e; }
+  finally{ TFCUR=prev; }
+}
+/* ---------------- PATTERN MEMORY (mi_memory.js) ----------------
+   Built from the same downloads as the study (no extra requests), judged by walk-forward on history it had not seen, kept in IndexedDB so a page reload does not lose it.  A signal needs: the timeframe confirmed, the market one of the
+   markets the memory was validated on, the market's own final-part results not negative, and today's confidence at or above the threshold the validation chose.  SET.mem: 'auto' | 'shadow' | 'off'. */
+const MEMC={B:null,Mv:null,learning:false,msg:'',seen:0,match:0,issued:0,held:0,stale:0,veto:0,noRef:0,lastIssue:null,loaded:false};
+const IDB_NAME='orbit17_mem', IDB_KEY='bank1';
+function idbOpen(){ return new Promise((res,rej)=>{ if(typeof indexedDB==='undefined') return rej(new Error('no IndexedDB')); const q=indexedDB.open(IDB_NAME,1); q.onupgradeneeded=()=>{ q.result.createObjectStore('kv'); }; q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }); }
+async function idbSet(k,v){ const d=await idbOpen(); return new Promise((res,rej)=>{ const t=d.transaction('kv','readwrite'); t.objectStore('kv').put(v,k); t.oncomplete=()=>{ d.close(); res(true); }; t.onerror=()=>{ d.close(); rej(t.error); }; }); }
+async function idbGet(k){ const d=await idbOpen(); return new Promise((res,rej)=>{ const t=d.transaction('kv','readonly'), q=t.objectStore('kv').get(k); q.onsuccess=()=>{ d.close(); res(q.result); }; q.onerror=()=>{ d.close(); rej(q.error); }; }); }
+async function memLoad(){ try{ const r=await idbGet(IDB_KEY); if(r&&r.B&&r.Mv&&r.Mv.at&&!MEMC.B){ MEMC.B=r.B; MEMC.Mv=r.Mv; } }catch(e){} MEMC.loaded=true; }
+memLoad();
+function memStatus(){ const st=memState(MEMC.Mv,Date.now()); return Object.assign({},st,{Mv:MEMC.Mv,mode:SET.mem||'auto',learning:MEMC.learning,msg:MEMC.msg,seen:MEMC.seen,match:MEMC.match,issued:MEMC.issued,held:MEMC.held,stale:MEMC.stale,veto:MEMC.veto,noRef:MEMC.noRef,lastIssue:MEMC.lastIssue,hasBank:!!MEMC.B}); }
+/* judge the bank by walk-forward, timeframe by timeframe, in slices so the screen stays smooth; keep the verdict and the bank */
+async function memLearnRun(B,prog){
+  memFinal(B); const V={};
+  for(const tf of STUDY.tfs){
+    prog&&prog('Memory: judging the '+tf+' history…'); const W=memWalkNew(B,tf); if(!W){ V[tf]={tf,ok:false,why:'not enough remembered states',gates:[],tried:0,passed:0}; continue; }
+    let g=0; while(!memWalkStep(W,60)){ if(++g%3===0) await sleep(0); } V[tf]=memVerdict(W,B);
+    if(V[tf].ok){                                                    /* does it also read markets it has never seen?  (every third crypto market is left out of the memory for this test) */
+      const gate=V[tf].gates.find(x=>x.prof===V[tf].best&&x.ok), H=memHold(B), WH=H.length>=2?memWalkNew(B,tf,H):null;
+      if(WH){ prog&&prog('Memory: testing the '+tf+' reading on markets it has never seen…'); let g2=0; while(!memWalkStep(WH,60)){ if(++g2%3===0) await sleep(0); } V[tf].transfer=memTransferVerdict(WH,gate); } else V[tf].transfer={ok:false,n:0,why:'too few crypto markets to leave some out'};
+    }
+  }
+  const Mv=memPack(V,B,Date.now()); MEMC.B=B; MEMC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok);
+  MEMC.msg=ok.length?'memory confirmed on '+ok.join(', '):'memory built ('+B.n+' states) — no timeframe held up on history it had not seen';
+  try{ await idbSet(IDB_KEY,{at:Mv.at,Mv,B}); }catch(e){ mlog('Memory could not be stored on this device ('+(e&&e.message)+') — it is kept until the page is closed','warn'); }
+  hook('persist'); return Mv;
+}
+/* the Bitcoin series of the same timeframe, built from the candles the scanner already holds (cached until a new candle closes) */
+function memRefF(id){
+  const btc=MK.syms.get('BTCUSDT'); if(!btc) return null; const c=tfCandlesFor(btc,id); if(!c||c.length<60) return null; const t=c[c.length-1].t, ch=btc._mr||(btc._mr={}), x=ch[id]; if(x&&x.t===t) return x.F;
+  const F=buildFeatures(toCandles(c),{tfSec:STUDY.sec[id]}); ch[id]={t,F}; return F;
+}
+function memScan(rec,id,sc){
+  if(SET.mem==='off'||!MEMC.B||!MEMC.Mv||STUDY.tfs.indexOf(id)<0) return; const st=memState(MEMC.Mv,Date.now()); if(st.state!=='active'||st.ok.indexOf(id)<0) return;
+  const covered=MEMC.Mv.series.indexOf(rec.sym)>=0, xf=MEMC.Mv.tfs[id].transfer;
+  if(!covered&&!(rec.cat==='crypto'&&xf&&xf.ok)) return;                                  /* the markets the memory was validated on — or any crypto market once the reading has also held on markets that were left out of the memory */
+  const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||MEM.tiers.indexOf(M.tier)<0||rec.stale) return;
+  MEMC.seen++; const ref=rec.sym==='BTCUSDT'?null:memRefF(id); if(rec.sym!=='BTCUSDT'&&!ref){ MEMC.noRef++; return; }      /* the same state the memory was built with, Bitcoin's move included */
+  const R=memLive(MEMC.B,MEMC.Mv,id,F,ref,nowSec(),rec.sym); if(!R) return; if(R.veto){ MEMC.veto++; return; } if(!R.pass) return; MEMC.match++;
+  const bars=rec.bars, L=bars.length-1, dir=R.dir, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, txt='similar past states · '+id+' · '+(dir>0?'long':'short'), ev8=memTxt(R,id), evC=memEvidence(MEMC.Mv,id), prof=STUDY.profiles[R.prof];
+  studyEmit(rec,id,sc,F,dir,slip,M,{C:MEMC,eid:MEM.id,name:MEM.name,mode:'MEMORY',cluster:'MEM',grp:'mem',lbl:'memory',tag:'Pattern memory',tags:['Pattern memory','Measured edge'],whyK:{k:'mem',name:'Similar past states'},txt,ev8:ev8,strength:Math.min(.95,R.p),prof,planRule:{prof:R.prof},
+    meta:{prof:R.prof,theta:R.theta,n:R.n,covered},gates:['Pattern memory: '+ev8,evC].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.mem==='shadow',
+    extra:{memRead:{p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,bySym:R.bySym,near:R.near.slice(0,6)}},last:x=>{ MEMC.lastIssue=x; }});
+}
 /* ---------------- back-test (same engine, same tracker rules, on real exchange history) ---------------- */
 /* a back-test signal is stored in a compact form (the full evidence text is not kept) */
 function compactTrade(s){ const t=s.trade; return {state:'CLOSED',outcome:t.outcome,hit:[t.hit[0]?1:0,0,0],R:t.R,score:s.score,src:'backtest',mfe:t.mfe,mae:t.mae,tpR:[0,t.tpR[1]||0,0],dir:s.dir,preset:s.preset,cond:s.cond,stage:s.stage,tier:s.tier,top:s.top,tClose:t.tClose||0,tOpen:t.tOpen||0,tSig:t.tSig||s.t,sym:s.sym,etype:s.etype,conv:s.conv||null,mode:s.mode||'MOMENTUM',eng:s.eng?s.eng.id:null,engName:s.eng?s.eng.name:null,sess:s.sess,regime:s.regime,grade:s.grade,htf:'N/A'}; }
@@ -8008,6 +8546,7 @@ async function headlessStart(opt){
   opt=opt||{}; const ok=await netStart(); if(!ok) return false; HL.started=true;
   setInterval(()=>{ HL.tickN++; try{ scanLive(); if(HL.tickN%2===0) updateMarket(); }catch(e){ ERR++; MK.lastErr=e; } },1000);
   setTimeout(()=>{ deepTick(); setInterval(deepTick,15000); },opt.deepDelay==null?25000:opt.deepDelay);
+  setTimeout(()=>{ playTick(); setInterval(playTick,60000); },opt.playDelay==null?120000:opt.playDelay);       /* the playbook learns by itself: first attempt two minutes after start, then whenever it is due */
   setTimeout(resumeOpen,opt.resumeDelay==null?20000:opt.resumeDelay);
   return true;
 }
@@ -8413,6 +8952,8 @@ function renderSignals(){
   if(!all.length) top+='<div class="warn info"><b>No confirmed setup right now.</b> The engine is watching '+MKT.n+' markets; '+w+' are in an early/pre-move stage but none has passed every confirmation gate ('+P.name+' preset: evidence ≥ '+P.minScore+', ≥ '+P.minFams+' independent families, no manipulation flags, logical stop, R:R ≥ '+P.minRR+', higher timeframes not in conflict). Waiting is a valid position.</div>';
   try{ const gd=typeof guardNow==='function'?guardNow():null; if(gd&&gd.level>=1) top+='<div class="warn '+(gd.level>=2?'bad':'amb')+'"><b>Accuracy guard — '+(gd.level>=2?'paused':'tight')+'.</b> '+esc(gd.txt)+'. Held-back setups are still followed in the Performance audit, so you can see whether the guard paid.</div>'; }catch(e){}
   try{ if(typeof edgeLine==='function') top+=edgeLine(); }catch(e){}
+  try{ if(typeof learnLine==='function') top+=learnLine(); }catch(e){}
+  if(SET.source==='measured') top+='<div class="warn info"><b>Measured-only mode.</b> Only signals that history confirmed (Playbook, Pattern memory) are issued; the other engines are followed in the audit. Change it in Settings → Signal source.</div>';
   top+=funnelStrip();
   setHTML('sigTop',top);
   renderCatChips(all); renderTfChips(all);
@@ -8644,6 +9185,9 @@ function renderSettings(){
     '<label class="note">Risk per trade</label>'+o('riskPct',[[.25,'0.25% of account'],[.5,'0.5% of account'],[1,'1% of account'],[2,'2% of account']])+
     '<label class="note">Accuracy guard — the engine watches its own last signals. 3 stop-losses in a row (or 6 of the last 8): only class A signals are issued until one wins. 5 in a row: nothing is issued for 45 minutes, then class A only. It never promises a win; it stops the engine from repeating what has just failed</label>'+o('guard',[['auto','Auto — tighten after a losing streak (default)'],['off','Off']])+
     '<label class="note">Measured edge — the engine measures, on the candles of every market it scans, what price did after liquidity raids (did it turn, or keep going?). Where that is PROVEN to fail on this market right now (enough results, interval clear of 50%), raid-based signals are held back. Everywhere else nothing changes. Off = measure only</label>'+o('edge',[['auto','Auto — hold raid signals only where raids are proven to fail (default)'],['off','Off — measure only']])+
+    '<label class="note">Playbook — the self-learning engine: it studies real exchange history by itself every few hours and issues signals only from setups that held up on history that did not choose them (hit rate 55% or more, costs included). Shadow = learn and follow what it would issue, issue nothing. Off = no learning, no signals</label>'+o('play',[['auto','Auto — learn and issue signals from proven setups (default)'],['shadow','Shadow — learn, follow it in the audit, issue nothing'],['off','Off']])+
+    '<label class="note">Pattern memory — remembers how every candle of the big markets, metals and energy contracts looked and what followed, and reads the market now by the most similar past states. It signals only on the markets and timeframes where it held up on history it had not seen, and only above the confidence that history chose. Shadow = follow it in the audit, issue nothing</label>'+o('mem',[['auto','Auto — signals from confirmed timeframes (default)'],['shadow','Shadow — follow it in the audit, issue nothing'],['off','Off']])+
+    '<label class="note">Signal source — the older engines (ICT, structure, momentum …) have no measured proof that they beat chance. In measured-only mode they are still followed in the audit but issue nothing; only the Playbook and the Pattern memory — which signal when history confirmed them — appear. Expect far fewer signals, and none at all when history confirms nothing</label>'+o('source',[['all','All engines (default)'],['measured','Measured only — Playbook and Pattern memory']])+
     '<label class="note">Precise mode — fewer, cleaner signals: class A only (every gate passed) and quality score 55 or higher (Strong / Prime). Press again to go back to normal</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn '+(SET.flow==='strict'&&SET.minQ>=55?'primary':'')+'" data-precise="on">Precise mode'+(SET.flow==='strict'&&SET.minQ>=55?' — ON':'')+'</button><button class="btn" data-precise="off">Normal</button></div>'+
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
     '<label class="note">Structure first — a trade must follow the structure of the timeframes ABOVE the one it is taken on (a 15m signal looks at the 1h and 4h, a 5m signal at the 15m, 1h and 4h …). Against it the signal is not issued; only a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the bigger range) is issued, as class B at half size. Every kept-out setup is followed in the Performance audit, so you can see whether the rule pays</label>'+o('structure',[['first','On — against the structure above = not issued (default)'],['strict','Strict — also drop “partly against”, no reversal exception'],['off','Off — the old behaviour (a note only)']])+
@@ -8688,6 +9232,9 @@ function runSelfTest(){
   T('Market read: returns nothing for too little history, a phase for enough',()=>{ const none=apexRead(null,10,1)===null; return {ok:none&&typeof marketReads==='function',detail:'null for empty input · '+(recs().filter(r=>marketReads(r).length).length)+' coin(s) have a read now'}; });
   T('Accuracy guard: 3 stops in a row → class B held; a win resets; 5 in a row → pause that ends after 45 minutes',()=>{ const n=1e6, T0=(m,o)=>({state:'CLOSED',tClose:n-m*60,outcome:o,src:'live',closeCode:o==='LOSS'?'STOP_LOSS':'ALL_TARGETS'}); const a=guardState([T0(30,'WIN'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS')],n), b=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n), c=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n+50*60), d=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'WIN')],n); return {ok:a.level===1&&guardBlocks(a,'B')&&!guardBlocks(a,'A')&&b.level===2&&guardBlocks(b,'A')&&c.level===1&&d.level===0,detail:[a.level,b.level,c.level,d.level].join(' / ')}; });
   T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===6,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});
+  T('No-skill baseline: a target 3 stops away is reached by chance about 25%, one 0.5 stops away about 67%',()=>{ const mk=(r,hit)=>({state:'CLOSED',outcome:hit?'WIN':'LOSS',tpR:[r,2*r,3*r],hit:[hit?1:0,0,0],costR:.1}); const a=noSkill(Array.from({length:40},(_,i)=>mk(3,i<10))), b=noSkill(Array.from({length:40},(_,i)=>mk(.5,i<27))), c=noSkill(Array.from({length:40},(_,i)=>mk(3,i<4))); return {ok:Math.abs(a.base-.25)<1e-9&&Math.abs(b.base-2/3)<1e-9&&a.verdict==='same'&&c.verdict==='below'&&noSkill([]).n===0,detail:Math.round(a.base*100)+'% / '+Math.round(b.base*100)+'% / '+c.verdict}; });
+  T('Playbook: needs several proven rules clearly above luck, keeps accuracy first, and an empty or expired playbook raises nothing',()=>{ const r=(k)=>({k,tf:'15m',cond:'',prof:'a',tr:{n:90,mean:.2,win:.6},te:{n:40,mean:.1,win:.6,loss:.3,lo:.02}}); const ok=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:900,luck:1},1), few=playLearn({rules:[r('raid')],tried:900,luck:1},1), lucky=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:9000,luck:9},1); return {ok:ok.ok&&ok.rules.length===3&&!few.ok&&!lucky.ok&&playState(null,0).state==='none'&&playState({at:1,ok:true,rules:[{}]},1+PLAY.ttl+5).state==='expired',detail:ok.rules.length+' rules / '+few.why.slice(0,24)};});
+  T('Pattern memory: the state does not depend on the price level, needs a warm-up, and an unbuilt memory raises nothing',()=>{ const mk=(sc)=>{ let z=12345; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; for(let i=0;i<260;i++){ const o=p, cl=o*(1+(r()-.5)*.01); c.push({time:1700000000+i*300,open:o,high:Math.max(o,cl)*1.001,low:Math.min(o,cl)*.999,close:cl,volume:100+r()*50}); p=cl; } return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), x=memFeat(A,200,null), y=memFeat(B2,200,null); let same=!!x&&!!y&&x.length===MEM.D; for(let k=0;k<MEM.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; const none=memLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'&&memFeat(A,MEM.warm-1,null)===null; return {ok:same&&none,detail:MEM.D+' numbers per state'}; });
   T('Signal feed: audit is consistent',()=>{ const a=feedAudit(); return {ok:a.ok,detail:a.n+' signals, '+a.active+' active'}; });
   T('Live data: candles are in time order and internally consistent (high ≥ open/close ≥ low, no NaN)',()=>{ let n=0,bad=0,first=''; MK.syms.forEach(r=>{ if(!r.hist) return; const A=r.bars; for(let i=0;i<A.length;i++){ const b=A[i]; n++; const e=1e-12*Math.abs(b.c)+1e-12; const ok=fin(b.o)&&fin(b.h)&&fin(b.l)&&fin(b.c)&&fin(b.v)&&b.h>=Math.max(b.o,b.c)-e&&b.l<=Math.min(b.o,b.c)+e&&b.v>=0&&(i===0||b.t>A[i-1].t); if(!ok){ bad++; if(!first) first=r.sym+' @'+b.t; } } }); return {ok:bad===0&&n>0,detail:n.toLocaleString()+' candles checked'+(bad?', '+bad+' bad (first: '+first+')':'')}; });
   T('Live data: exchange clock offset is below 5 minutes',()=>({ok:Math.abs(MK.offset)<300000,detail:MK.offset+' ms'}));
@@ -8911,7 +9458,7 @@ function perfTable(map,labelFn){
 const SHARPE_NOTE='<div class="note">*Sharpe / Sortino here are per-trade ratios (mean R ÷ standard deviation of R, downside deviation for Sortino), not annualised, and are shown only from 5 trades. With few trades they are very noisy.</div>';
 function breakdowns(T){
   const g=(title,fn,lab)=>'<h4 class="mut" style="margin:16px 0 6px">'+title+'</h4>'+perfTable(groupPerf(T,fn),lab);
-  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k);
+  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k);
 }
 /* earlier part vs later part, and k chronological folds — the rules are fixed, so this tests stability, it does not fit anything */
 function stabilityBlock(trades,label){
@@ -8996,6 +9543,151 @@ function edgeLine(){
     return '<div class="warn info"><b>Measured now</b> (last '+EDGE.hours+' h, all markets): after a liquidity raid price turned the expected way '+[f(va,'raid →'),f(vb,'raid + structure shift →')].filter(Boolean).join(' · ')+held+'. <span class="mut">Details: Performance tab.</span></div>';
   }catch(e){ return ''; }
 }
+/* ---------------- NO-SKILL BASELINE · PLAYBOOK · STUDY ---------------- */
+function copyText(txt,btn){
+  const done=ok=>{ if(btn){ const o=btn.dataset.o||btn.textContent; btn.dataset.o=o; btn.textContent=ok?'Copied ✓':'Select the text below and copy it'; setTimeout(()=>{ btn.textContent=o; },2500); } };
+  try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(()=>done(true),()=>done(false)); return; } }catch(e){}
+  done(false);
+}
+/* is the win rate skill, or only the shape of the targets? (mi_track.js noSkill) */
+function noSkillBlock(live){
+  try{
+    const N=noSkill(live); if(!N.n) return '';
+    const pc=x=>Math.round(x*100)+'%', V={above:['up','ABOVE'],below:['dn','BELOW'],same:['','about the same as'],few:['mut','not yet comparable to']}[N.verdict];
+    const ok=live.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED'), pos=ok.length?ok.filter(t=>t.R>0).length/ok.length:0;
+    let h='<div class="panel"><div class="ph"><h2>IS THE WIN RATE SKILL — OR CHANCE?</h2><span class="sub">'+N.n+' closed live signals</span></div><div class="pb">';
+    h+='<div class="grid g4"><div class="metric"><label>Reached target 1</label><b>'+pc(N.actual)+'</b><small>'+N.hits+' of '+N.n+'</small></div><div class="metric"><label>A coin-flip entry, same stops and targets</label><b>'+pc(N.base)+'</b><small>target 1 is on average '+N.avgTp1R.toFixed(1)+'× the stop away</small></div><div class="metric"><label>Difference</label><b class="'+(N.diff>=0?'up':'dn')+'">'+(N.diff>=0?'+':'')+Math.round(N.diff*100)+' points</b><small>'+V[1]+' chance'+(N.verdict==='few'?' (needs 30 signals)':'')+'</small></div><div class="metric"><label>Trades that made money</label><b>'+pc(pos)+'</b><small>after costs · costs average '+N.costR.toFixed(2)+'R per trade</small></div></div>';
+    h+='<div class="note" style="margin-top:8px">A target far from the stop is reached by pure chance only rarely (3 stops away ≈ 25%, 1.2 stops away ≈ 45%, 0.5 stops away ≈ 67%), so a win rate means nothing until it is set against this baseline. What counts is the <b>difference</b>: it is the part the engine\'s reading of the market adds. The baseline is an approximation for a market with no drift.</div>';
+    if(N.verdict==='below') h+='<div class="warn bad" style="margin-top:8px"><b>Below chance.</b> The entries are doing slightly worse than random entries with the same targets: the signals\' idea of where price goes is not paying on this market. The Playbook below exists for exactly this — it only takes setups that were measured to work.</div>';
+    else if(N.verdict==='above') h+='<div class="warn ok" style="margin-top:8px"><b>Above chance.</b> The entries carry real information on this sample — keep watching whether it holds.</div>';
+    h+='<div style="margin-top:10px"><button class="btn" id="perfCsv">Copy closed trades (CSV)</button> <span class="note">one row per closed trade — paste it to someone who can analyse it</span></div><textarea id="perfCsvBox" class="ctl" readonly style="display:none;width:100%;height:130px;margin-top:8px;font-size:11px"></textarea>';
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
+/* the playbook: what the engine learned from real history, and how its own signals are doing */
+function playRuleTable(rs){
+  const pc=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2);
+  return '<div class="tw"><table class="t"><tr><th>Setup</th><th>Timeframe</th><th>Context</th><th>Stop / targets</th><th>Confirming cases</th><th>Target 1 first</th><th>Per trade (ATR, after costs)</th></tr>'+rs.map(r=>'<tr><td>'+esc(PLAY.txt[r.k]||r.k)+'</td><td>'+esc(r.tf)+'</td><td>'+esc(studyCondTxt(r.cond))+'</td><td>'+esc(STUDY.profiles[r.prof].txt)+'</td><td>'+r.teN+'</td><td><b>'+pc(r.teWin)+'</b></td><td>'+g(r.teNet)+'</td></tr>').join('')+'</table></div>';
+}
+function playBlock(){
+  try{
+    const S=playStatus(), live=REG.trades('live').filter(t=>t.eng==='PLAY'), ld=PBUI.running||PLAYC.learning;
+    let h='<div class="panel"><div class="ph"><h2>PLAYBOOK — THE ENGINE LEARNS WHAT PAYS</h2><span class="sub">'+(S.mode==='off'?'switched off':S.state==='active'?S.rules.length+' proven rule'+(S.rules.length===1?'':'s'):S.state==='empty'?'nothing held up':S.state)+'</span></div><div class="pb">';
+    h+='<div class="note">The textbook rules (raid → reverse, break → continue) are hypotheses; this engine does not assume them. Every few hours it replays <b>real exchange history</b> of the big markets — each setup, and each setup traded the other way — judged exactly as a live signal is traded (three targets, break-even after target 1, costs). A setup becomes a rule only if it was <b>chosen on the first 70% of the history and confirmed on the last 30%</b> that did not choose it, with a hit rate of at least '+Math.round(PLAY.minWin*100)+'%. It signals only when the newest candle is exactly such a setup; if nothing proves itself it stays silent.</div>';
+    h+='<div style="margin:8px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.P&&S.P.at?' · learned '+new Date(S.P.at).toLocaleString():'')+(S.state==='active'&&S.nextIn?' · next learning in about '+Math.max(1,Math.round(S.nextIn/3600000))+' h':'')+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
+    h+='<div class="tb"><button class="btn pri" id="pbLearn"'+(ld?' disabled':'')+'>'+(ld?'Learning…':'Learn from real history now')+'</button><span class="note" id="pbProg">'+esc(PBUI.prog||'')+'</span></div>';
+    if(S.rules.length) h+=playRuleTable(S.rules);
+    if(S.P&&S.P.passed!=null) h+='<div class="note" style="margin-top:8px">The last study tried '+S.P.tried+' candidate rules; '+S.P.passed+' passed both parts of the history (about '+S.P.luck+' would pass by luck alone).</div>';
+    h+='<div class="note" style="margin-top:6px">Since this page opened: '+S.seen+' candles checked · '+S.match+' matched a rule · '+S.issued+' signal'+(S.issued===1?'':'s')+' issued · '+S.held+' held back (shield / cost / guard / shadow) · '+S.stale+' skipped because price had already moved'+(S.conflict?' · '+S.conflict+' with two rules disagreeing':'')+'.</div>';
+    if(live.length&&!perf(live).n) h+='<div class="note" style="margin-top:10px">The playbook has '+live.length+' signal'+(live.length===1?'':'s')+' open and none closed yet — its record starts when the first one closes.</div>';
+    if(live.length&&perf(live).n){ const L=perf(live), N=noSkill(live); h+='<h4 class="mut" style="margin:14px 0 6px">The playbook\'s own live record</h4><div class="grid g4"><div class="metric"><label>Closed</label><b>'+L.n+'</b><small>'+L.wins+' wins · '+L.losses+' losses</small></div><div class="metric"><label>Win rate [95% CI]</label><b>'+fCI(L)+'</b><small>target 1 reached</small></div><div class="metric"><label>Average R</label><b>'+fR(L.avgR)+'</b><small>after costs</small></div><div class="metric"><label>Versus chance</label><b>'+(N.n?(N.diff>=0?'+':'')+Math.round(N.diff*100)+' pts':'–')+'</b><small>'+(N.n?N.verdict==='above'?'above':N.verdict==='below'?'below':N.verdict==='same'?'about the same':'too few':'')+'</small></div></div><div class="note" style="margin-top:6px">Read this only with about 30 closed playbook signals. Until then it is a first look, not a measured result.</div>'; }
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
+function playLine(){
+  try{
+    if(SET.play==='off') return ''; const S=playStatus();
+    if(S.state==='active') return '<div class="warn info"><b>Playbook</b>: '+S.rules.length+' rule'+(S.rules.length===1?'':'s')+' that held up on real history · '+S.issued+' signal'+(S.issued===1?'':'s')+' issued since this page opened'+(SET.play==='shadow'?' (shadow mode: none are issued)':'')+'. <span class="mut">Details: Performance tab.</span></div>';
+    if(S.learning||PBUI.running) return '<div class="warn info"><b>Playbook</b>: learning from real history… '+esc(PBUI.prog||S.msg||'')+'</div>';
+    if(S.state==='empty') return '<div class="warn info"><b>Playbook</b>: the last study found nothing that held up ('+esc(S.P&&S.P.why||'no rule')+') — it raises no signal until something proves itself.</div>';
+    return '<div class="warn info"><b>Playbook</b>: not learned yet — it learns by itself a couple of minutes after start'+(S.msg?' ('+esc(S.msg)+')':'')+'.</div>';
+  }catch(e){ return ''; }
+}
+const PBUI={running:false,prog:''};
+async function learnUI(){
+  if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); } if(UI.tab==='perf') renderPerf(); };
+  rer(); const r=await playLearnRun(t=>{ PBUI.prog=t; ['stProg','pbProg'].forEach(id=>{ const e=$(id); if(e) e.textContent=t; }); });
+  PBUI.running=false; PBUI.prog=r.ok?'':r.error; rer(); if(UI.tab==='sigs') renderSignals();
+}
+/* the history study (Lab): what the market did after each setup, on real history of the markets, judged like trades */
+function renderStudy(){
+  const el=$('studyBody'); if(!el) return; const rep=STUDYC.rep, ld=PBUI.running||PLAYC.learning, pc=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2);
+  let h='<div class="panel"><div class="ph"><h2>STUDY REAL HISTORY — WHAT DOES THIS MARKET REALLY DO?</h2><span class="sub">'+(rep?rep.recs+' events · '+rep.series+' series · '+new Date(rep.at).toLocaleString():'not run yet')+'</span></div><div class="pb">';
+  h+='<div class="note">Downloads real exchange history (BTC, ETH, SOL, AVAX, LTC, DOGE, DOT and the metals / indices / energy contracts the scanner knows), finds every liquidity raid, structure break and breakout, and judges each one as a trade <b>net of costs</b>, in the context a trader reads. The same run teaches the Playbook. It describes the past; it does not predict.</div>';
+  h+='<div class="tb"><button class="btn pri" id="stRun"'+(ld?' disabled':'')+'>'+(ld?'Running…':'Study real history now')+'</button>'+(rep?'<button class="btn" id="stCopy">Copy the report</button>':'')+'<span class="note" id="stProg">'+esc(PBUI.prog||'')+'</span></div><div class="note">About 100 requests of exchange quota, a few minutes.</div>';
+  if(rep){
+    const rows=rep.pool.filter(r=>r.k!=='base'), base=rep.pool.filter(r=>r.k==='base');
+    h+='<h4 class="mut" style="margin:14px 0 6px">After each event — target 1 reached before the stop, and the result per trade (ATR, after costs)</h4><div class="tw"><table class="t"><tr><th>Event</th><th>Timeframe</th><th>Cases</th><th>Target 1 first</th><th>Stop first</th><th>Per trade</th></tr>'+rows.map(r=>'<tr><td>'+esc(STUDY.txt[r.k]||r.k)+'</td><td>'+esc(r.tf)+'</td><td>'+r.n+'</td><td>'+pc(r.win)+'</td><td>'+pc(r.loss)+'</td><td class="'+(r.net>0?'up':'dn')+'">'+g(r.net)+'</td></tr>').join('')+'</table></div>';
+    if(base.length) h+='<div class="note" style="margin-top:6px"><b>Control — any candle:</b> '+base.map(r=>esc(r.tf)+' target 1 first '+pc(r.win)+', per trade '+g(r.net)).join(' · ')+'. A setup must beat this, not only zero.</div>';
+    if(rep.perSym&&rep.perSym.length) h+='<h4 class="mut" style="margin:14px 0 6px">Market by market — raid → reversal against raid → the market keeps going</h4><div class="tw"><table class="t"><tr><th>Market</th><th>Raid → reversal: target 1 first</th><th>Raid → keeps going: target 1 first</th><th>Breakout: target 1 first</th></tr>'+rep.perSym.map(s=>{ const c=x=>x.n?pc(x.win)+' <span class="mut">n '+x.n+'</span>':'–'; return '<tr><td>'+esc(s.sym)+'</td><td>'+c(s.raid)+'</td><td>'+c(s.cont)+'</td><td>'+c(s.take)+'</td></tr>'; }).join('')+'</table></div>';
+    h+='<h4 class="mut" style="margin:14px 0 6px">Rules that held up — chosen on the first 70%, confirmed on the last 30%</h4>';
+    h+=rep.rules.length?playRuleTable(rep.rules.map(r=>({k:r.k,tf:r.tf,cond:r.cond,prof:r.prof,teN:r.te.n,teWin:r.te.win,teNet:r.te.mean}))):'<div class="note"><b>None.</b> On this data no rule passed both parts — the honest answer is that no setup tested here pays after costs.</div>';
+    h+='<div class="note" style="margin-top:6px">'+rep.passed+' of '+rep.tried+' candidate rules passed; about '+rep.luck+' would pass by luck alone. Costs assumed (round trip): majors '+rep.cost.major+'%, other crypto '+rep.cost.alt+'%, TradFi '+rep.cost.tradfi+'%.</div>';
+  }
+  setHTML('studyBody',h+'</div></div>');
+}
+/* ---------------- PATTERN MEMORY (mi_memory.js) ---------------- */
+const MFUI={sym:'',tf:'15m',html:'',busy:false};
+function memStateLine(x){ const e=Math.exp; return 'moved '+x[3].toFixed(1)+' ATR over 5 candles and '+x[6].toFixed(1)+' ATR over 21 · '+Math.round(x[8]*100)+'% up its 48-candle range · volatility '+e(x[12]).toFixed(2)+'× its 100-candle average · volume '+e(x[13]).toFixed(1)+'× its 48-candle average · Bitcoin '+x[23].toFixed(1)+' ATR over 12 candles'; }
+function memOutcome(w,v){ return (w===1?'target 1 first':w===0?'stop first':'neither (closed at candle '+STUDY.win+')')+' · '+(v>=0?'+':'')+v.toFixed(2)+' ATR'; }
+/* the Lab finder: what followed the most similar remembered states of one market, and where else the same formation is forming right now */
+function memFindRun(sym,tf){
+  const B=MEMC.B, pc=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2);
+  if(!B||!B.tf[tf]||!B.tf[tf].done) return '<div class="note">The memory has no history for '+esc(tf)+' yet — run the study first.</div>';
+  const rec=MK.syms.get(sym); if(!rec) return '<div class="note">That market is not loaded.</div>';
+  const nm=r=>String(r.sym).replace(/USDT$|USDC$/,''), live=r=>{ const sc=r.tfEv&&r.tfEv[tf], F0=sc&&sc.deep&&sc.deep.rep&&sc.deep.rep.F; if(F0) return F0; const c=tfCandlesFor(r,tf); return c&&c.length>=MEM.warm+10?buildFeatures(toCandles(c),{tfSec:STUDY.sec[tf]}):null; };
+  const F=live(rec); if(!F) return '<div class="note">The '+esc(tf)+' candles of '+esc(nm(rec))+' are not loaded yet.</div>';
+  const ref=sym==='BTCUSDT'?null:memRefF(tf), R=memLook(B,tf,F,ref,nowSec(),0); if(!R) return '<div class="note">Not enough comparable history for this state.</div>';
+  const Mv=MEMC.Mv, v=Mv&&Mv.tfs[tf], ok=!!(v&&v.ok);
+  let h='<div style="margin:8px 0"><b>'+esc(nm(rec))+' · '+esc(tf)+' — the state of its newest finished candle:</b><div class="note">'+esc(memStateLine(R.raw))+(ref||sym==='BTCUSDT'?'':' (Bitcoin candles not loaded — Bitcoin treated as flat)')+'</div></div>';
+  h+='<div class="'+(ok?'warn ok':'warn info')+'">'+(ok?'<b>This timeframe is confirmed</b> — the memory held up on history it had not seen.':'<b>This timeframe is NOT confirmed</b> — what follows describes the past only; it is not a signal.')+'</div>';
+  h+='<div class="tw" style="margin-top:8px"><table class="t"><tr><th>If a trade had been taken from the '+R.n+' most similar states</th><th>Target 1 before the stop</th><th>Estimate (shrunk to the base rate)</th><th>Lower bound</th><th>Average per trade (ATR, after costs)</th><th>Base rate of the memory</th></tr>'
+    +[['Long',R.long,R.base.long],['Short',R.short,R.base.short]].map(a=>'<tr><td>'+a[0]+'</td><td>'+pc(a[1].raw)+' <span class="mut">('+a[1].hits+' of '+a[1].n+')</span></td><td><b>'+pc(a[1].p)+'</b></td><td>'+pc(a[1].lo)+'</td><td class="'+(a[1].ev>0?'up':'dn')+'">'+g(a[1].ev)+'</td><td>'+pc(a[2].w)+' · '+g(a[2].v)+'</td></tr>').join('')+'</table></div>';
+  h+='<div class="note" style="margin-top:6px">Targets 1 / 1.8 / 3 ATR, stop 1 ATR, closed at candle '+STUDY.win+', costs included. The neighbours come from: '+Object.keys(R.bySym).sort((a,b)=>R.bySym[b]-R.bySym[a]).slice(0,8).map(k=>esc(k.replace(/USDT$|USDC$/,''))+' '+R.bySym[k]).join(' · ')+'.</div>';
+  const T=B.tf[tf], d=R.dir;
+  h+='<h4 class="mut" style="margin:12px 0 6px">The closest remembered states'+' — and what the '+(d>0?'long':'short')+' from there did</h4><div class="tw"><table class="t"><tr><th>Market</th><th>When (UTC)</th><th>Distance</th><th>'+(d>0?'Long':'Short')+' from there</th></tr>'+R.near.map(x=>'<tr><td>'+esc(String(x.sym).replace(/USDT$|USDC$/,''))+'</td><td>'+new Date(x.t*1000).toISOString().slice(0,16).replace('T',' ')+'</td><td>'+Math.sqrt(x.d2).toFixed(2)+'</td><td class="'+(x.v>0?'up':'dn')+'">'+memOutcome(x.w,x.v)+'</td></tr>').join('')+'</table></div>';
+  /* the same formation forming in other remembered markets right now */
+  const rows=[]; B.series.forEach(se=>{ if(se.sym===sym) return; const r2=MK.syms.get(se.sym); if(!r2) return; const F2=live(r2); if(!F2) return; const ref2=se.sym==='BTCUSDT'?null:memRefF(tf); const x2=memFeat(F2,F2.n-1,ref2); if(!x2) return; const q2=memScale(T,x2); let s=0; for(let k=0;k<MEM.D;k++){ const e=q2[k]-R.q[k]; s+=e*e; } const L2=memLook(B,tf,F2,ref2,nowSec(),0); rows.push({r:r2,dist:Math.sqrt(s),L:L2}); });
+  rows.sort((a,b)=>a.dist-b.dist); const near=rows.filter(x=>x.dist<=R.spread*1.25).length;
+  h+='<h4 class="mut" style="margin:12px 0 6px">The same formation right now in the other remembered markets</h4><div class="note">'+(near?near+' of '+rows.length+' markets look about as alike as the closest remembered cases do.':'None of the '+rows.length+' other markets look as alike as the closest remembered cases do — the formation is not forming elsewhere at the moment.')+'</div>';
+  h+='<div class="tw"><table class="t"><tr><th>Market</th><th>How alike (smaller = more alike)</th><th>Its own reading</th></tr>'+rows.slice(0,6).map(x=>'<tr><td>'+esc(nm(x.r))+'</td><td>'+x.dist.toFixed(2)+(x.dist<=R.spread*1.25?' <b>alike</b>':'')+'</td><td>'+(x.L?(x.L.dir>0?'long':'short')+' '+pc(x.L.p):'–')+'</td></tr>').join('')+'</table></div>';
+  return h;
+}
+function renderMemory(){
+  const el=$('memBody'); if(!el) return; const S=memStatus(), B=MEMC.B, ld=PBUI.running||PLAYC.learning||MEMC.learning;
+  let h='<div class="panel"><div class="ph"><h2>MARKET MEMORY — WHAT FOLLOWED THE LAST TIMES IT LOOKED LIKE THIS</h2><span class="sub">'+(S.mode==='off'?'switched off':S.state==='active'?S.ok.length+' timeframe'+(S.ok.length===1?'':'s')+' confirmed':S.state==='empty'?'nothing held up':S.state)+'</span></div><div class="pb">';
+  h+='<div class="note">This engine has no named setups and no indicators. It remembers the shape of every candle of every study market — how price moved over the last 34 candles in units of its own volatility, where it sits in its range, volume, order flow, the hour and weekday, and what Bitcoin did — together with what a long and a short from there would have earned. To read a market it finds the most similar remembered states (any market, nothing from the future) and counts how often target 1 came first. A timeframe counts only if this held on history that did not choose it.</div>';
+  h+='<div style="margin:8px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.Mv&&S.Mv.at?' · built '+new Date(S.Mv.at).toLocaleString()+' · '+S.Mv.states+' remembered states':'')+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
+  if(S.Mv&&S.Mv.tfs){ const f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
+    h+='<div class="tw"><table class="t"><tr><th>Timeframe</th><th>Verdict</th><th>Chosen on earlier history</th><th>Confirmed on the last part (never used for choosing)</th></tr>'+Object.keys(S.Mv.tfs).map(tf=>{ const v=S.Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok)||v.gates.find(x=>x.theta!=null)||null; const xf=v.transfer; return '<tr><td>'+esc(tf)+'</td><td>'+(v.ok?'<b class="up">confirmed</b>':'<span class="mut">not confirmed</span>')+(v.ok?(xf?(xf.ok?'<div class="note"><b>Also holds on unseen markets</b> ('+xf.n+' cases, '+f(xf.win)+', '+z(xf.mean)+' ATR) — any crypto market</div>':'<div class="note" title="'+esc(xf.why||'')+'">Not proven on unseen markets — only the ones it remembers</div>'):''):'<div class="note">'+esc(v.why)+'</div>')+'</td><td>'+(g&&g.val?g.val.n+' cases at confidence '+f(g.theta)+'+ · target 1 first '+f(g.val.win)+' · '+z(g.val.mean)+' ATR':'–')+'</td><td>'+(g&&g.test?g.test.n+' cases · target 1 first '+f(g.test.win)+' · '+z(g.test.mean)+' ATR after costs · '+z(g.test.lift)+' above the period itself':'–')+'</td></tr>'; }).join('')+'</table></div>';
+    h+='<div class="note" style="margin-top:6px">Gates tried: '+S.Mv.tried+'; about '+S.Mv.luck+' would pass by luck alone. "Above the period itself" means the picks earned more than any state of the same period would have — a market that simply rose is not credited to the memory. Markets in the memory: '+S.Mv.series.map(x=>esc(x.replace(/USDT$|USDC$/,''))).join(', ')+'. Signals are issued only on these markets.</div>'; }
+  h+='<div class="tb"><button class="btn pri" id="pbLearn"'+(ld?' disabled':'')+'>'+(ld?'Learning…':'Learn from real history now')+'</button><span class="note" id="pbProg">'+esc(PBUI.prog||'')+'</span></div>';
+  if(B&&B.series.length){ if(!MFUI.sym||!B.series.some(x=>x.sym===MFUI.sym)) MFUI.sym=B.series[0].sym;
+    h+='<h4 class="mut" style="margin:14px 0 6px">Find the closest remembered states</h4><div class="tb"><select id="mfSym" class="ctl">'+B.series.map(x=>'<option value="'+esc(x.sym)+'"'+(x.sym===MFUI.sym?' selected':'')+'>'+esc(x.sym.replace(/USDT$|USDC$/,''))+'</option>').join('')+'</select> <select id="mfTf" class="ctl">'+STUDY.tfs.map(t=>'<option'+(t===MFUI.tf?' selected':'')+'>'+t+'</option>').join('')+'</select> <button class="btn" id="mfGo">Find</button></div><div id="mfOut">'+(MFUI.html||'')+'</div>'; }
+  else h+='<div class="note">Nothing is remembered yet — press the button above (it downloads real history; a few minutes).</div>';
+  setHTML('memBody',h+'</div></div>');
+}
+function memBlock(){
+  try{
+    const S=memStatus(), live=REG.trades('live').filter(t=>t.eng==='MEM');
+    let h='<div class="panel"><div class="ph"><h2>PATTERN MEMORY — LIVE RECORD</h2><span class="sub">'+(S.mode==='off'?'switched off':S.state==='active'?S.ok.length+' timeframe'+(S.ok.length===1?'':'s')+' confirmed':S.state==='empty'?'nothing held up':S.state)+'</span></div><div class="pb">';
+    h+='<div style="margin:4px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
+    h+='<div class="note">Since this page opened: '+S.seen+' candles checked on remembered markets · '+S.match+' cleared the confidence the validation chose · '+S.issued+' signal'+(S.issued===1?'':'s')+' issued · '+S.held+' held back (shield / cost / guard / shadow) · '+S.stale+' skipped because price had already moved · '+S.veto+' vetoed for a market the memory does not suit. Details and the finder: Lab tab.</div>';
+    if(live.length&&!perf(live).n) h+='<div class="note" style="margin-top:10px">The memory has '+live.length+' signal'+(live.length===1?'':'s')+' open and none closed yet — its record starts when the first one closes.</div>';
+    if(live.length&&perf(live).n){ const L=perf(live), N=noSkill(live); h+='<h4 class="mut" style="margin:14px 0 6px">The memory\'s own live record</h4><div class="grid g4"><div class="metric"><label>Closed</label><b>'+L.n+'</b><small>'+L.wins+' wins · '+L.losses+' losses</small></div><div class="metric"><label>Win rate [95% CI]</label><b>'+fCI(L)+'</b><small>target 1 reached</small></div><div class="metric"><label>Average R</label><b>'+fR(L.avgR)+'</b><small>after costs</small></div><div class="metric"><label>Versus chance</label><b>'+(N.n?(N.diff>=0?'+':'')+Math.round(N.diff*100)+' pts':'–')+'</b><small>'+(N.n?N.verdict==='above'?'above':N.verdict==='below'?'below':N.verdict==='same'?'about the same':'too few':'')+'</small></div></div><div class="note" style="margin-top:6px">Read this only with about 30 closed signals.</div>'; }
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
+function memLine(){
+  try{
+    if(SET.mem==='off') return ''; const S=memStatus();
+    if(S.state==='active') return '<div class="warn info"><b>Pattern memory</b>: '+S.ok.join(', ')+' confirmed on history it had not seen · '+S.issued+' signal'+(S.issued===1?'':'s')+' issued since this page opened'+(SET.mem==='shadow'?' (shadow mode: none are issued)':'')+'. <span class="mut">'+(S.Mv&&S.ok.some(t=>S.Mv.tfs[t].transfer&&S.Mv.tfs[t].transfer.ok)?'It also held on markets it never saw, so it reads every crypto market of a good tier on those timeframes.':'Only on the '+(S.Mv?S.Mv.series.length:0)+' markets it remembers.')+' Details: Lab tab.</span></div>';
+    if(S.learning||PBUI.running) return '<div class="warn info"><b>Pattern memory</b>: learning from real history… '+esc(PBUI.prog||S.msg||'')+'</div>';
+    if(S.state==='empty') return '<div class="warn info"><b>Pattern memory</b>: built, but no timeframe held up on history it had not seen — it raises no signal.</div>';
+    return '<div class="warn info"><b>Pattern memory</b>: not built yet — it learns together with the playbook a couple of minutes after start'+(S.msg?' ('+esc(S.msg)+')':'')+'.</div>';
+  }catch(e){ return ''; }
+}
+/* one short line for the Signals tab: the state of both self-learning engines (the cards stay near the top; details are in the Lab and Performance tabs) */
+function learnLine(){
+  try{
+    const pOff=SET.play==='off', mOff=SET.mem==='off'; if(pOff&&mOff) return '';
+    const P=pOff?null:playStatus(), M=mOff?null:memStatus(), busy=(P&&P.learning)||(M&&M.learning)||PBUI.running, parts=[];
+    if(P) parts.push('Playbook '+(P.state==='active'?P.rules.length+' rule'+(P.rules.length===1?'':'s'):P.state==='empty'?'found nothing':'not learned yet')+(SET.play==='shadow'?' (shadow)':''));
+    if(M) parts.push('Memory '+(M.state==='active'?M.ok.join('/')+' confirmed':M.state==='empty'?'found nothing':'not built yet')+(SET.mem==='shadow'?' (shadow)':''));
+    const iss=(P?P.issued:0)+(M?M.issued:0), act=(P&&P.state==='active')||(M&&M.state==='active');
+    return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: '+parts.join(' · ')+(busy?' · studying history…':act?' · '+iss+' issued':' · no measured signals yet')+'</div>';
+  }catch(e){ return ''; }
+}
 function auditBlock(){
   if(SET.audit===false) return '<div class="note">The held-back audit is switched off in Settings.</div>';
   const A=auditStats(); if(!A.rows.length) return '<div class="empty"><b>Nothing closed yet.</b><br>A setup that a gate keeps out is followed on the following candles as if it had been taken ('+A.open+' being followed now, '+A.added+' started since this page opened). Leave the app running — results appear here once enough of them reach a stop or a target.</div>';
@@ -9018,6 +9710,7 @@ function renderPerf(){
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
+  h+=noSkillBlock(live)+playBlock()+memBlock();
   h+=edgeBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   h+='<div class="panel"><div class="ph"><h2>STABILITY (EARLIER vs LATER TRADES)</h2><span class="sub">live signals, chronological</span></div><div class="pb">'+stabilityBlock(live)+'<div class="note" style="margin-top:6px">The detection rules are fixed — nothing is fitted to these trades — so a large gap between the earlier and later part, or between folds, means the result is not stable.</div></div></div>';
@@ -9045,7 +9738,7 @@ function renderBT(){
     h+='<div class="panel"><div class="ph"><h2>STAGE-ALERT PRECISION (BACK-TEST)</h2></div><div class="pb">'+alertTable(alertStats(BT.alerts))+'</div></div>';
     h+='<div class="panel"><div class="ph"><h2>CONFIDENCE CALIBRATION</h2></div><div class="pb">'+calTable()+'</div></div>';
   }
-  setHTML('btBody',h);
+  setHTML('btBody',h); renderMemory(); renderStudy();
 }
 async function runBacktestUI(){
   if(BTrun) return; BTrun=true; renderBT(); const prog=t=>{ const e=$('btProg'); if(e) e.textContent=t; };
@@ -9158,6 +9851,10 @@ function bind(){ fillEngineFilter();
     const cc=e.target.closest('#sigActive .signal-card.compact[data-id]'); if(cc&&!e.target.closest('#sheet')){ const sg=REG.sigs.find(x=>x.id===cc.dataset.id); if(sg){ openDetail(sg.sym,sg.id); return; } }
     const t=e.target.closest('[data-sym]'); if(t&&!e.target.closest('summary,details')&&!e.target.closest('#sheet')){ openDetail(t.dataset.sym); return; }
     if(e.target.id==='btRun') runBacktestUI();
+    if(e.target.id==='stRun'||e.target.id==='pbLearn') learnUI();
+    if(e.target.id==='mfGo'){ MFUI.sym=$('mfSym').value; MFUI.tf=$('mfTf').value; try{ MFUI.html=memFindRun(MFUI.sym,MFUI.tf); }catch(err){ MFUI.html='<div class="note">Could not read this market: '+esc(err.message)+'</div>'; } renderMemory(); }
+    if(e.target.id==='stCopy'&&STUDYC.rep) copyText(studyText(STUDYC.rep),e.target);
+    if(e.target.id==='perfCsv'){ const csv=tradesCsv(REG.trades('live')), box=$('perfCsvBox'); if(box){ box.style.display='block'; box.value=csv; box.focus(); box.select(); } copyText(csv,e.target); }
     if(e.target.id==='btClear'&&confirm('Delete all recorded signals, alerts and suppressed-setup records from this browser?')){ REG.sigs=[]; REG.alerts=[]; REG.lastKey={}; SUPP.length=0; save(); renderSettings(); renderSignals(); }
     if(e.target.id==='btExport'){ const blob=new Blob([JSON.stringify({exported:new Date().toISOString(),signals:REG.sigs.map(slimSig),alerts:REG.alerts,suppressed:SUPP,backtest:{info:BT.info,trades:BT.trades}},null,1)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='orbit-signals.json'; a.click(); }
     if(e.target.id==='btNotif'&&'Notification' in window){ Notification.requestPermission().then(p=>{ SET.notify=(p==='granted'); save(); toast(p==='granted'?'Browser notifications enabled':'Notifications were not allowed by the browser','W'); }); } });
@@ -9168,8 +9865,8 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v19 · 2026-12-02';
-function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · EDGE · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
+const APP_BUILD='v21 · 2026-12-03';
+function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · MEMORY · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
 async function boot(){
   stampBuild(); loadAll(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
   window.addEventListener('beforeunload',save);
