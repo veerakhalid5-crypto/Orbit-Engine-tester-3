@@ -348,7 +348,7 @@ body{background:
   <div class="main">
     <header class="top">
       <h1 id="viewTitle">LIVE SIGNALS</h1><span class="sp"></span>
-      <span class="tag build" id="hBuild" title="Which version of the app this file is">v21</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
+      <span class="tag build" id="hBuild" title="Which version of the app this file is">v22</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
       <span class="pill" id="statusPill"><span class="dot" id="dStatus"></span><b id="tStatus">STARTING</b></span>
     </header>
     <div class="ticker"><div class="ticker-inner" id="tickerInner"></div></div>
@@ -425,6 +425,7 @@ body{background:
       </section>
       <section id="v-bt" hidden>
         <div class="warn info" id="btWarn"></div>
+        <div id="scnBody"></div>
         <div id="memBody"></div>
         <div id="studyBody"></div>
         <div id="btBody"></div>
@@ -6733,41 +6734,47 @@ function memFeat(F,i,ref){
   x[q++]=b; return x;
 }
 /* ---- the bank: every remembered state, per timeframe.  Rows are appended per series, then memFinal() scales them and fixes typed arrays. ---- */
-function memNew(){ return {tf:{},series:[],n:0}; }
-function memTf(B,tf){ let T=B.tf[tf]; if(!T){ T={tf,X:[],t:[],s:[],i:[],O:[],done:false}; B.tf[tf]=T; } return T; }
+function memNew(o){ o=o||{}; return {tf:{},series:[],n:0,D:o.D||MEM.D,w:o.w||MEM.w,thin:o.thin||MEM.thin,stride:o.stride||MEM.stride,minN:o.minN||300}; }
+function memTf(B,tf){ let T=B.tf[tf]; if(!T){ T={tf,X:[],t:[],te:[],ts:[],s:[],i:[],O:[],M:[],pool:false,done:false}; B.tf[tf]=T; } return T; }
+function memSeries(B,sym,cat){ let si=B.series.findIndex(x=>x.sym===sym); if(si<0){ si=B.series.length; B.series.push({sym,cat:cat||'crypto'}); } return si; }
+/* one remembered state: x = raw descriptor, tc = the time it was known (candle close), te = the time its outcome was finished (nothing may use it before that), o = outcomes (win flag, net result) per side and target shape, meta = optional labels */
+function memPut(B,tf,x,tc,i,si,o,meta,te,ts){ const T=memTf(B,tf); T.X.push(x); T.t.push(tc); T.te.push(te!=null?te:tc+STUDY.win*(STUDY.sec[tf]||0)); T.ts.push(ts!=null?ts:(STUDY.sec[tf]||0)); T.s.push(si); T.i.push(i); T.O.push(o); T.M.push(meta||null); B.n++; T.done=false; }
+const memEnd=(T,r,sw)=>T.TE?T.TE[r]:T.TT[r]+sw;
+function memMaxWin(T){ let m=0; if(T.TE) for(let r=0;r<T.N;r++){ const w=T.TE[r]-T.TT[r]; if(w>m) m=w; } return m; }                  /* a pooled bank mixes timeframes: its outcome window is the longest of them */
 /* add one series (finished candles of one market and timeframe).  Each state gets the result of a long and of a short for every target shape (win flag: 1 = target 1 before the stop, 0 = stop first, -1 = neither; net result in ATR after the cost). */
 function memAdd(B,tf,F,ref,sym,cat,costPct){
-  const T=memTf(B,tf), sec=STUDY.sec[tf]; if(!F||F.n<MEM.warm+STUDY.win+40) return 0; let si=B.series.findIndex(x=>x.sym===sym); if(si<0){ si=B.series.length; B.series.push({sym,cat:cat||'crypto'}); }
-  let n=0; for(let i=MEM.warm;i<=F.n-1-STUDY.win;i+=MEM.stride){
+  const T=memTf(B,tf), sec=STUDY.sec[tf]; if(!F||F.n<MEM.warm+STUDY.win+40) return 0; const si=memSeries(B,sym,cat); let n=0; for(let i=MEM.warm;i<=F.n-1-STUDY.win;i+=MEM.stride){
     const x=memFeat(F,i,ref); if(!x) continue; const cost=(costPct/100)*F.C[i]/F.atr[i], o=[]; let ok=true;
     for(let p=0;p<MEM.profs.length&&ok;p++) for(const d of [1,-1]){ const r=studyRaceV(F,i,d,STUDY.profiles[MEM.profs[p]],cost); if(!r){ ok=false; break; } o.push(r.w,r.v); }
-    if(!ok) continue; T.X.push(x); T.t.push(F.c[i].time+sec); T.s.push(si); T.i.push(i); T.O.push(o); n++;
+    if(!ok) continue; memPut(B,tf,x,F.c[i].time+sec,i,si,o,null,F.c[i].time+sec+STUDY.win*sec); n++;
   }
-  T.done=false; B.n+=n; return n;
+  T.done=false; return n;
 }
 /* scale every feature (mean 0, spread 1, from this timeframe's own states), apply the weights, pack into typed arrays */
 function memFinal(B){
-  for(const tf in B.tf){ const T=B.tf[tf], N=T.X.length, D=MEM.D; if(T.done||!N) continue; const mu=new Float64Array(D), sd=new Float64Array(D);
+  for(const tf in B.tf){ const T=B.tf[tf], N=T.X.length, D=B.D||MEM.D, MW=B.w||MEM.w; if(T.done||!N) continue; const mu=new Float64Array(D), sd=new Float64Array(D);
     for(let r=0;r<N;r++) for(let d=0;d<D;d++) mu[d]+=T.X[r][d]; for(let d=0;d<D;d++) mu[d]/=N;
     for(let r=0;r<N;r++) for(let d=0;d<D;d++){ const e=T.X[r][d]-mu[d]; sd[d]+=e*e; } for(let d=0;d<D;d++){ sd[d]=Math.sqrt(sd[d]/N); if(!(sd[d]>1e-9)) sd[d]=0; }
-    const X=new Float32Array(N*D); for(let r=0;r<N;r++) for(let d=0;d<D;d++) X[r*D+d]=sd[d]>0?(T.X[r][d]-mu[d])/sd[d]*MEM.w[d]:0;
+    const X=new Float32Array(N*D); for(let r=0;r<N;r++) for(let d=0;d<D;d++) X[r*D+d]=sd[d]>0?(T.X[r][d]-mu[d])/sd[d]*MW[d]:0;
     const Wt=new Float32Array(N*8); for(let r=0;r<N;r++) for(let k=0;k<8;k++) Wt[r*8+k]=T.O[r][k];
-    T.mu=mu; T.sd=sd; T.XS=X; T.WT=Wt; T.TT=Float64Array.from(T.t); T.SS=Uint8Array.from(T.s); T.II=Int32Array.from(T.i); T.N=N; T.X=null; T.O=null; T.t=null; T.s=null; T.i=null; T.done=true; }
+    T.mu=mu; T.sd=sd; T.D=D; T.w=MW; T.XS=X; T.WT=Wt; T.TT=Float64Array.from(T.t); T.TE=Float64Array.from(T.te); T.TS=Float64Array.from(T.ts); T.SS=Uint8Array.from(T.s); T.II=Int32Array.from(T.i);
+    const hasM=T.M.some(m=>m); if(hasM){ T.MK=Uint8Array.from(T.M.map(m=>m?m[0]:0)); T.MS=Uint8Array.from(T.M.map(m=>m?m[1]:0)); }
+    T.N=N; T.X=null; T.O=null; T.t=null; T.te=null; T.ts=null; T.s=null; T.i=null; T.M=null; T.done=true; }
   return B;
 }
 /* scale one raw state the way the bank was scaled */
-function memScale(T,x){ const D=MEM.D, o=new Float32Array(D); for(let d=0;d<D;d++) o[d]=T.sd[d]>0?(x[d]-T.mu[d])/T.sd[d]*MEM.w[d]:0; return o; }
+function memScale(T,x){ const D=T.D||MEM.D, W=T.w||MEM.w, o=new Float32Array(D); for(let d=0;d<D;d++) o[d]=T.sd[d]>0?(x[d]-T.mu[d])/T.sd[d]*W[d]:0; return o; }
 /* the K most similar remembered states whose outcome was finished at time tq (their entry + the outcome window ≤ tq), de-clustered: of states of one series closer than MEM.gap candles only the closest is kept.
    skip(row) lets the caller leave states out (the walk-forward leaves out nothing but the future; a market is never compared with its own overlapping window).  Returns [{r,d2}] nearest first. */
-function memNear(T,q,tq,K,secWin,skip){
-  const D=MEM.D, X=T.XS, N=T.N, TT=T.TT, M=K*10, bd=new Float64Array(M).fill(Infinity), bi=new Int32Array(M).fill(-1); let worst=Infinity, cnt=0;
+function memNear(T,q,tq,K,secWin,skip,dm){
+  const D=T.D||MEM.D, X=T.XS, N=T.N, TT=T.TT, TE=T.TE, M=K*10, bd=new Float64Array(M).fill(Infinity), bi=new Int32Array(M).fill(-1); let worst=Infinity, cnt=0;
   for(let r=0;r<N;r++){
-    if(TT[r]+secWin>tq||(skip&&skip[T.SS[r]])) continue; let s=0, o=r*D; for(let d=0;d<D;d++){ const e=X[o+d]-q[d]; s+=e*e; if(s>=worst) break; }
+    if((TE?TE[r]:TT[r]+secWin)>tq||(skip&&skip[T.SS[r]])) continue; let s=0, o=r*D; if(dm){ for(let d=0;d<D;d++){ const e=(X[o+d]-q[d])*dm[d]; s+=e*e; if(s>=worst) break; } } else for(let d=0;d<D;d++){ const e=X[o+d]-q[d]; s+=e*e; if(s>=worst) break; }
     if(s>=worst) continue;
     let p=cnt<M?cnt:M-1; if(cnt<M) cnt++; while(p>0&&bd[p-1]>s){ bd[p]=bd[p-1]; bi[p]=bi[p-1]; p--; } bd[p]=s; bi[p]=r; if(cnt>=M) worst=bd[M-1];
   }
   const out=[], SS=T.SS, II=T.II;
-  for(let k=0;k<cnt&&out.length<K;k++){ const r=bi[k]; let near=false; for(let u=0;u<out.length;u++){ const o=out[u].r; if(SS[o]===SS[r]&&Math.abs(II[o]-II[r])<MEM.gap){ near=true; break; } } if(!near) out.push({r,d2:bd[k]}); }
+  for(let k=0;k<cnt&&out.length<K;k++){ const r=bi[k]; let near=false; for(let u=0;u<out.length;u++){ const o=out[u].r; if(SS[o]===SS[r]&&(T.pool?Math.abs(TT[o]-TT[r])<MEM.gap*Math.max(T.TS?T.TS[o]:0,T.TS?T.TS[r]:0):Math.abs(II[o]-II[r])<MEM.gap)){ near=true; break; } } if(!near) out.push({r,d2:bd[k]}); }
   return out;
 }
 /* what the neighbours say about one side (d = 1 long, -1 short) and one target shape (p = 0 / 1 = MEM.profs).  base = {w,v} over the memory (hit rate of target 1, mean net result) so the estimate is shrunk toward it. */
@@ -6779,19 +6786,19 @@ function memRead(T,nb,d,p,base){
 }
 /* the base rates of the memory itself before time tcut (states whose outcome is finished by then) per side and shape */
 function memBase(T,tcut,secWin,skip){
-  const b=[]; for(let k=0;k<4;k++){ let n=0,w=0,v=0; for(let r=0;r<T.N;r++){ if(T.TT[r]+secWin>tcut||(skip&&skip[T.SS[r]])) continue; n++; if(T.WT[r*8+k*2]===1) w++; v+=T.WT[r*8+k*2+1]; } b.push({w:n?w/n:.5,v:n?v/n:0,n}); }
+  const b=[]; for(let k=0;k<4;k++){ let n=0,w=0,v=0; for(let r=0;r<T.N;r++){ if(memEnd(T,r,secWin)>tcut||(skip&&skip[T.SS[r]])) continue; n++; if(T.WT[r*8+k*2]===1) w++; v+=T.WT[r*8+k*2+1]; } b.push({w:n?w/n:.5,v:n?v/n:0,n}); }
   return {long:[b[0],b[2]],short:[b[1],b[3]]};
 }
 /* ---- the walk-forward: every sampled state of the validation and final parts is judged with memory from before it only ---- */
 function memWalkNew(B,tf,hold){
-  const T=B.tf[tf]; if(!T||!T.done||T.N<300) return null; const ts=Array.from(T.TT).sort((a,b)=>a-b), t1=ts[Math.floor(ts.length*MEM.cut.tr)], t2=hold?-Infinity:ts[Math.floor(ts.length*MEM.cut.va)], secWin=STUDY.win*STUDY.sec[tf];
+  const T=B.tf[tf]; if(!T||!T.done||T.N<(B.minN||300)) return null; const ts=Array.from(T.TT).sort((a,b)=>a-b), t1=ts[Math.floor(ts.length*MEM.cut.tr)], t2=hold?-Infinity:ts[Math.floor(ts.length*MEM.cut.va)], secWin=STUDY.sec[tf]?STUDY.win*STUDY.sec[tf]:memMaxWin(T);
   let mask=null; if(hold){ mask=new Uint8Array(B.series.length); hold.forEach(i=>{ mask[i]=1; }); }              /* hold-out: these markets are strangers — their states are neither remembered nor used for the base rates */
-  const q=[]; for(let r=0;r<T.N;r++){ if(T.TT[r]<=t1+secWin) continue; if((T.II[r]/MEM.stride|0)%MEM.thin!==0) continue; if(mask&&!mask[T.SS[r]]) continue; q.push(r); }
+  const q=[]; for(let r=0;r<T.N;r++){ if(T.TT[r]<=t1+secWin) continue; if(!T.pool&&(T.II[r]/(B.stride||MEM.stride)|0)%(B.thin||MEM.thin)!==0) continue; if(mask&&!mask[T.SS[r]]) continue; q.push(r); }
   return {tf,T,t1,t2,secWin,q,pos:0,res:[],mask,base:memBase(T,t1,secWin,mask)};
 }
 /* advance by up to n queries; true when finished.  Each result: {r, part:'va'|'te', sym, t, pick:[{d,p,pr,ev,w,v}]} for each target shape the best side's read and what then really happened */
 function memWalkStep(W,n){
-  const T=W.T, D=MEM.D; let c=0;
+  const T=W.T, D=T.D||MEM.D; let c=0;
   while(W.pos<W.q.length&&c<n){
     const r=W.q[W.pos++]; c++; const q=T.XS.subarray(r*D,r*D+D), nb=memNear(T,q,T.TT[r],MEM.K,W.secWin,W.mask);       /* memory as it was when the state's candle closed: only states whose outcome was already finished */
     if(nb.length<MEM.K*.6) continue;
@@ -6861,14 +6868,155 @@ function memLive(B,Mv,tf,F,ref,tq,sym){
 }
 /* who the neighbours are: markets and dates, and what a trade from there would have done */
 function memDescribe(T,B,nb,d,p){
-  const k=p*4+(d>0?0:2), bySym={}, near=nb.slice(0,8).map(x=>({sym:B.series[T.SS[x.r]].sym,t:T.TT[x.r],d2:x.d2,w:T.WT[x.r*8+k],v:T.WT[x.r*8+k+1]}));
+  const k=p*4+(d>0?0:2), bySym={}, near=nb.slice(0,8).map(x=>({sym:B.series[T.SS[x.r]].sym,t:T.TT[x.r],d2:x.d2,w:T.WT[x.r*8+k],v:T.WT[x.r*8+k+1],mk:T.MK?T.MK[x.r]:null,ms:T.MS?T.MS[x.r]:null}));
   nb.forEach(x=>{ const s=B.series[T.SS[x.r]].sym; bySym[s]=(bySym[s]||0)+1; }); return {near,bySym,spread:nb.length?Math.sqrt(nb.reduce((a,x)=>a+x.d2,0)/nb.length):0};
 }
 function memTxt(R,tf){ const f=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2), top=Object.keys(R.bySym).sort((a,b)=>R.bySym[b]-R.bySym[a]).slice(0,4).map(s=>s.replace(/USDT$|USDC$/,'')+' '+R.bySym[s]).join(', ');
   return 'similar to '+R.n+' remembered states ('+top+') — target 1 came before the stop in '+f(R.raw)+' of them (shrunk estimate '+f(R.p)+', lower bound '+f(R.lo)+'), average '+g(R.ev)+' ATR per trade after costs'; }
 function memEvidence(Mv,tf){ const v=Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok), f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
   return 'this timeframe was confirmed on history the memory had not seen: '+g.test.n+' cases at confidence '+f(g.theta)+' or more, target 1 first in '+f(g.test.win)+', average '+z(g.test.mean)+' ATR per trade after costs (chosen on '+g.val.n+' earlier cases, '+f(g.val.win)+')'; }
-if(typeof module!=='undefined') module.exports={MEM,memHold,memTransferVerdict,memLook,memFeat,memNew,memAdd,memFinal,memScale,memNear,memRead,memBase,memWalkNew,memWalkStep,memStat,memGate,memVerdict,memLearnAll,memPack,memState,memLive,memDescribe,memTxt,memEvidence};
+if(typeof module!=='undefined') module.exports={MEM,memHold,memTransferVerdict,memLook,memFeat,memNew,memTf,memSeries,memPut,memEnd,memAdd,memFinal,memScale,memNear,memRead,memBase,memWalkNew,memWalkStep,memStat,memGate,memVerdict,memLearnAll,memPack,memState,memLive,memDescribe,memTxt,memEvidence};
+
+/* ===== src/engine/mi_scenario.js ===== */
+/* ================================================================
+   SCENARIO — the whole story of a consolidation and what came out of it (pure — no DOM, no network, no clock)
+   Not "a breakout was detected".  The scenario is: the range price built (its shape — rectangle, ascending / descending / symmetrical triangle, wedge, channel —, how long, how tight, how often each edge was
+   touched, whether volume dried up inside, how much of the candles' range was wick), then the moment price left it — and which of four different things that moment was:
+     brk     a candle CLOSED beyond the edge (how far, how big its body, how much of the candle was wick, how large its range and volume were against the range's own, how much volatility expanded);
+     grab    a wick pushed beyond the edge and the candle CLOSED back inside (liquidity taken without acceptance);
+     fake    a break that closed outside and, within 4 candles, closed back inside (a failed break);
+     retest  after a close beyond the edge, price came back to the edge and held it (touched within 0.35 ATR, closed beyond it again with a candle in the break's direction).
+   Every such moment of every market becomes a remembered CASE (mi_memory.js machinery, event-conditioned): its descriptor is oriented by the break's direction so up and down breaks pool, and each case carries what a trade
+   WITH the break and a trade AGAINST it would have earned (judged exactly like a live trade).  A live case is read by its most similar remembered cases across all markets, and it is a signal only for timeframes where this
+   held on history the memory had not seen (walk-forward, drift-controlled, hold-out markets) — see mi_memory.js.  The genuine / false / grab distinction is therefore learned from what actually followed similar cases, not assumed.
+   Everything about candle i uses candles up to i only; the range is measured on the candles BEFORE the break candle.
+   ================================================================ */
+const SCN={wins:[72,56,44,34,26,20],span:.35,K:2,tol:.3,minW:1,maxW:7,fit:.6,inside:.9,flat:.8,look:12,warm:30,D:24,id:'SCN',name:'Scenario memory (measured)',tiers:['DEEP','GOOD'],
+  kinds:['brk','grab','fake','retest'],
+  shapes:['rectangle','ascending triangle','descending triangle','symmetrical triangle','rising wedge','falling wedge','channel up','channel down'],
+  txt:{brk:'closed beyond the edge',grab:'wick beyond the edge, closed back inside',fake:'failed break (closed back inside)',retest:'retest of the broken edge held'},
+  w:[2,2,2,2, .6,.9,.7,.8,.6,.7,.6,.7,.7,.6, 1,.8,.7,.9,.8,.6, .8,.7,.8,.7],
+  names:['kind: break','kind: wick grab','kind: failed break','kind: retest','range length','range width','convergence','slope of the edge broken','slope of the other edge','touches of the edge broken','touches of the other edge','candles inside the lines','volume trend inside','wick share inside',
+    'close beyond the edge','candle range','close position','volume vs the range','volatility vs the range','wick on the break side','excursion / depth / reaction','candles since the break','trend into the range','Bitcoin over 12 candles']};
+function scnPivots(F,s,e,K){ const H=F.H,L=F.L,ph=[],pl=[]; for(let j=s+K;j<=e-K;j++){ let hh=true,ll=true; for(let m=1;m<=K;m++){ if(H[j]<H[j-m]||H[j]<=H[j+m]) hh=false; if(L[j]>L[j-m]||L[j]>=L[j+m]) ll=false; } if(hh) ph.push(j); if(ll) pl.push(j); } return {ph,pl}; }
+function scnFit(arr,idx,s){ const n=idx.length; let mx=0,my=0; idx.forEach(j=>{ mx+=j-s; my+=arr[j]; }); mx/=n; my/=n; let sxx=0,sxy=0; idx.forEach(j=>{ const dx=j-s-mx; sxx+=dx*dx; sxy+=dx*(arr[j]-my); }); if(!(sxx>0)) return null; const b=sxy/sxx; return {a:my-b*mx,b}; }
+const scnU=(R,j)=>R.fh.a+R.fh.b*(j-R.s), scnL=(R,j)=>R.fl.a+R.fl.b*(j-R.s);
+/* the consolidation that ends at candle i-1 (candle i is the one being judged) for one window length, or null */
+function scnRangeW(F,i,W){
+  const s=i-W; if(s<2||i>F.n) return null; const H=F.H,L=F.L,C=F.C,O=F.O,V=F.V,A=F.atr; let aw=0; for(let j=s;j<i;j++){ if(!(A[j]>0)) return null; aw+=A[j]; } aw/=W; if(!(aw>0)) return null;
+  const pv=scnPivots(F,s,i-1,SCN.K), ph=pv.ph, pl=pv.pl; if(ph.length<2||pl.length<2) return null;
+  if(ph[ph.length-1]-ph[0]<SCN.span*W||pl[pl.length-1]-pl[0]<SCN.span*W) return null;                                   /* the lines must be drawn through points that span the range */
+  const fh=scnFit(H,ph,s), fl=scnFit(L,pl,s); if(!fh||!fl) return null; const R={s,i,W,aw,fh,fl};
+  for(const p of ph) if(Math.abs(H[p]-scnU(R,p))>SCN.fit*aw) return null; for(const p of pl) if(Math.abs(L[p]-scnL(R,p))>SCN.fit*aw) return null;
+  let inside=0, over=0, under=0, wick=0, wn=0;
+  for(let j=s;j<i;j++){ const u=scnU(R,j), l=scnL(R,j); if(u-l<.4*aw) return null;                          /* the lines must not meet inside the window (the apex is a different story) */
+    if(C[j]<=u+SCN.tol*aw&&C[j]>=l-SCN.tol*aw) inside++; over=Math.max(over,(H[j]-u)/aw); under=Math.max(under,(l-L[j])/aw); const rg=H[j]-L[j]; if(rg>0){ wick+=(rg-Math.abs(C[j]-O[j]))/rg; wn++; } }
+  if(inside/W<SCN.inside||over>.8||under>.8) return null;
+  const w0=(scnU(R,s)-scnL(R,s))/aw, w1=(scnU(R,i-1)-scnL(R,i-1))/aw; if(w1<SCN.minW||w1>SCN.maxW||w0>SCN.maxW*1.6) return null;
+  const touch=(arr,line,sign)=>{ let n=0,last=-9; for(let j=s;j<i;j++){ if(Math.abs(arr[j]-line(R,j))<=SCN.tol*aw&&j-last>=3){ n++; last=j; } } return n; };
+  const tH=touch(H,scnU), tL=touch(L,scnL); if(tH<2||tL<2) return null;
+  const dH=(scnU(R,i-1)-scnU(R,s))/aw, dL=(scnL(R,i-1)-scnL(R,s))/aw, conv=Math.max(-1,Math.min(1,(w0-w1)/w0)), th=Math.max(1,Math.floor(W/3)); let v1=0,v2=0; for(let j=0;j<th;j++){ v1+=V[s+j]; v2+=V[i-1-j]; }
+  const fl_=SCN.flat; let shape;
+  if(Math.abs(dH)<fl_&&Math.abs(dL)<fl_) shape=0; else if(Math.abs(dH)<fl_&&dL>=fl_) shape=1; else if(Math.abs(dL)<fl_&&dH<=-fl_) shape=2; else if(dH<=-fl_&&dL>=fl_) shape=3;
+  else if(dH>=fl_&&dL>=fl_) shape=conv>.2?4:6; else if(dH<=-fl_&&dL<=-fl_) shape=conv>.2?5:7; else return null;   /* broadening / mixed shapes are not read */
+  R.w0=w0; R.w1=w1; R.dH=dH; R.dL=dL; R.conv=conv; R.tH=tH; R.tL=tL; R.fill=inside/W; R.volT=Math.log((v2+1e-9)/(v1+1e-9)); R.wickIn=wn?wick/wn:0; R.shape=shape; R.meanV=0; for(let j=s;j<i;j++) R.meanV+=V[j]; R.meanV/=W; return R;
+}
+/* the longest valid consolidation that ends at candle i-1 (cached per series) */
+function scnRange(F,i){
+  if(i<SCN.wins[SCN.wins.length-1]+2) return null; const ch=F._scn||(F._scn={}); if(ch[i]!==undefined) return ch[i];
+  let r=null; for(const W of SCN.wins){ r=scnRangeW(F,i,W); if(r) break; } return (ch[i]=r);
+}
+/* the scenarios that complete on candle i.  A break at candle j (first close beyond an edge, the range measured before j) is looked at from candle j (brk / grab), and until SCN.look candles later (fake / retest). */
+function scnEventsAt(F,i){
+  const out=[]; if(i<SCN.wins[SCN.wins.length-1]+4||i>=F.n) return out; const H=F.H,L=F.L,C=F.C,O=F.O;
+  for(let j=i;j>=Math.max(1,i-SCN.look);j--){
+    const R=scnRange(F,j); if(!R) continue;
+    for(const dir of [1,-1]){
+      const bd=k=>dir>0?scnU(R,k):scnL(R,k), beyond=k=>dir*(C[k]-bd(k))/R.aw, ext=k=>dir*((dir>0?H[k]:L[k])-bd(k))/R.aw;
+      if(!(beyond(j)>.05)){ if(j===i&&ext(i)>.15&&beyond(i)<=.05) out.push({k:'grab',dir,i,j,R}); continue; }
+      if(beyond(j-1)>.05) continue;                                                                          /* only the first close beyond the edge starts a scenario */
+      if(j===i){ out.push({k:'brk',dir,i,j,R}); continue; }
+      let back=-1, touched=false; for(let k=j+1;k<=i;k++){ if(beyond(k)<-.05){ back=k; break; } if(k<i&&dir*(bd(k)-(dir>0?L[k]:H[k]))/R.aw>=-.35) touched=true; }
+      if(back===i&&i-j<=4){ out.push({k:'fake',dir,i,j,R}); continue; }
+      if(back<0&&i-j>=2&&!touched&&dir*(bd(i)-(dir>0?L[i]:H[i]))/R.aw>=-.35&&beyond(i)>0&&dir*(C[i]-O[i])>0) out.push({k:'retest',dir,i,j,R});
+    }
+  }
+  return out;
+}
+const scnClip=(x,a,b)=>x<a?a:x>b?b:x;
+/* the dimensions that describe the consolidation itself (4–13) and the trend into it (22): they do not depend on the break candle, so a range that is still forming can be compared on them alone */
+const SCN_RANGE_DIMS=[4,5,6,7,8,9,10,11,12,13,22];
+function scnRangeDims(x,F,R,d){
+  const C=F.C, aw=R.aw; x[4]=Math.log(R.W/20); x[5]=scnClip(R.w1,0,8); x[6]=R.conv; x[7]=scnClip(d>0?R.dH:-R.dL,-6,6); x[8]=scnClip(d>0?R.dL:-R.dH,-6,6); x[9]=Math.min(8,d>0?R.tH:R.tL); x[10]=Math.min(8,d>0?R.tL:R.tH); x[11]=R.fill; x[12]=scnClip(R.volT,-2,2); x[13]=R.wickIn;
+  x[22]=scnClip(d*(C[R.s]-C[Math.max(0,R.s-R.W)])/aw,-10,10);
+}
+function scnBtc(F,ref,i,d){ let b=0; if(ref&&ref!==F&&ref.n>13){ let lo=0,hi=ref.n-1,jj=-1; const t=F.c[i].time; while(lo<=hi){ const m=(lo+hi)>>1, tm=ref.c[m].time; if(tm===t){ jj=m; break; } if(tm<t) lo=m+1; else hi=m-1; } if(jj>=12&&ref.atr[jj]>0) b=scnClip(d*(ref.C[jj]-ref.C[jj-12])/ref.atr[jj],-10,10); } return b; }
+/* the descriptor of one scenario, oriented by the break's direction (up and down breaks look the same) */
+function scnVec(F,i,ev,ref){
+  const R=ev.R, j=ev.j, d=ev.dir, H=F.H,L=F.L,C=F.C,O=F.O,V=F.V,A=F.atr, aw=R.aw, x=new Float32Array(SCN.D);
+  SCN.kinds.forEach((k,q)=>{ x[q]=ev.k===k?1:0; }); scnRangeDims(x,F,R,d);
+  const bd=k=>d>0?scnU(R,k):scnL(R,k), rg=H[j]-L[j]; let push; if(ev.k==='grab') push=d*((d>0?H[j]:L[j])-bd(j))/aw; else push=d*(C[j]-bd(j))/aw; x[14]=scnClip(push,-2,5);
+  x[15]=scnClip(rg/aw,0,6); x[16]=rg>0?(d>0?(C[j]-L[j])/rg:(H[j]-C[j])/rg):.5; x[17]=scnClip(Math.log((V[j]+1e-9)/(R.meanV+1e-9)),-2,3); x[18]=scnClip(Math.log(A[j]/aw),-1,1.5);
+  x[19]=rg>0?(d>0?(H[j]-Math.max(O[j],C[j])):(Math.min(O[j],C[j])-L[j]))/rg:0;
+  let aux=0; if(ev.k==='fake'){ let mx=0; for(let k=j;k<ev.i;k++) mx=Math.max(mx,d*((d>0?H[k]:L[k])-bd(k))/aw); aux=mx; } else if(ev.k==='retest') aux=d*(bd(ev.i)-(d>0?L[ev.i]:H[ev.i]))/aw;
+  x[20]=scnClip(aux,-1,5); x[21]=ev.i-j; x[23]=scnBtc(F,ref,ev.i,d); return x;
+}
+/* a range that is still forming (it ends at the newest candle): its descriptor on the range dimensions only (the others stay 0 and are masked out of the comparison) */
+function scnRangeVec(F,R,dir,ref){ const x=new Float32Array(SCN.D); scnRangeDims(x,F,R,dir); x[23]=scnBtc(F,ref,F.n-1,dir); return x; }
+function scnDm(){ const m=new Float32Array(SCN.D); SCN_RANGE_DIMS.forEach(d=>{ m[d]=1; }); m[23]=1; return m; }
+/* a bank of scenario cases (same machinery as the pattern memory, one case per scenario).  Every case goes into the bank of its own timeframe AND into the pooled bank 'all' (the descriptor is in units of the range's own
+   volatility, so the same story on a 5-minute and a 4-hour chart is comparable; the pooled bank has several times more cases, which is what a statistical test of rare structures needs).
+   Outcome layout of a case: [a-shape with the break, a-shape against it, c-shape with, c-shape against] as (win flag, net result) pairs — "with" sits in the long slot of the memory's reading, "against" in the short slot. */
+function scnBank(){ return memNew({D:SCN.D,w:SCN.w,thin:1,stride:1,minN:120}); }
+function scnAdd(B,tf,F,ref,sym,cat,costPct){
+  const sec=STUDY.sec[tf]; if(!F||F.n<SCN.wins[0]+STUDY.win+40||!sec) return 0; const si=memSeries(B,sym,cat); memTf(B,tf); memTf(B,'all').pool=true; let n=0;
+  for(let i=SCN.wins[SCN.wins.length-1]+4;i<=F.n-1-STUDY.win;i++){
+    const evs=scnEventsAt(F,i); for(const ev of evs){
+      const x=scnVec(F,i,ev,ref), cost=(costPct/100)*F.C[i]/F.atr[i], o=[]; let ok=true;
+      for(let p=0;p<MEM.profs.length&&ok;p++) for(const d of [ev.dir,-ev.dir]){ const r=studyRaceV(F,i,d,STUDY.profiles[MEM.profs[p]],cost); if(!r){ ok=false; break; } o.push(r.w,r.v); }
+      if(!ok) continue; const tc=F.c[i].time+sec, te=tc+STUDY.win*sec, meta=[SCN.kinds.indexOf(ev.k),ev.R.shape];
+      memPut(B,tf,x,tc,i,si,o,meta,te,sec); memPut(B,'all',x,tc,i,si,o,meta,te,sec); B.n--; n++;                     /* B.n counts cases once */
+    }
+  }
+  return n;
+}
+/* which confirmed verdict reads a timeframe: its own, else the pooled one */
+function scnKey(Mv,tf){ if(!Mv||!Mv.tfs) return null; if(Mv.tfs[tf]&&Mv.tfs[tf].ok) return tf; if(Mv.tfs.all&&Mv.tfs.all.ok) return 'all'; return null; }
+/* the scenarios that complete on the newest finished candle of F, each read against the remembered cases of one bank (no verdict needed): for each, what a trade WITH the break and a trade AGAINST it did in the most similar cases */
+function scnReadings(B,key,F,ref,tq,p,tf){
+  const T=B&&B.tf[key]; if(!T||!T.done) return []; const secWin=STUDY.win*(STUDY.sec[tf]||14400), evs=scnEventsAt(F,F.n-1); if(!evs.length) return []; const base=memBase(T,tq,secWin), out=[];
+  evs.forEach(ev=>{ const x=scnVec(F,F.n-1,ev,ref), nb=memNear(T,memScale(T,x),tq,MEM.K,secWin); if(nb.length<MEM.K*.6) return;
+    const W=memRead(T,nb,1,p,base.long[p]), G=memRead(T,nb,-1,p,base.short[p]), withB=W.p>=G.p, Rd=withB?W:G, dir=withB?ev.dir:-ev.dir;
+    out.push(Object.assign(memDescribe(T,B,nb,withB?1:-1,p),{ev,x,dir,with:withB,p:Rd.p,lo:Rd.lo,evn:Rd.ev,n:Rd.n,hits:Rd.hits,rawRate:Rd.raw,W,G,key})); });
+  return out;
+}
+/* the live reading for a signal: needs a confirmed verdict that covers the timeframe; {veto} when the market's own final-part results were negative; the best event is the one that clears the confirmed threshold with the highest estimate */
+function scnLive(B,Mv,tf,F,ref,tq,sym){
+  const key=scnKey(Mv,tf); if(!key||!B||!B.tf[key]||!B.tf[key].done) return null; const V=Mv.tfs[key], gate=V.gates.find(g=>g.prof===V.best&&g.ok); if(!gate) return null;
+  const pr=gate.per&&sym&&gate.per[sym]; if(pr&&pr.n>=15&&pr.mean<0) return {veto:'this market\'s own results on the final part were negative ('+pr.n+' cases)'};
+  let best=null; scnReadings(B,key,F,ref,tq,MEM.profs.indexOf(gate.prof),tf).forEach(r=>{ r.prof=gate.prof; r.theta=gate.theta; r.pass=r.p>=gate.theta; if(!best||(r.pass&&!best.pass)||(r.pass===best.pass&&r.p>best.p)) best=r; });
+  return best;
+}
+/* the Lab's view: the same readings whether or not the timeframe is confirmed (its own bank when it has cases, else the pooled one) */
+function scnLook(B,tf,F,ref,tq,p){ const key=B&&B.tf[tf]&&B.tf[tf].done&&B.tf[tf].N>=MEM.K*3?tf:'all'; return scnReadings(B,key,F,ref,tq,p||0,tf); }
+/* a range still forming (ends at the newest candle): what the remembered BREAKS of the most similar ranges did if this one breaks up (dir 1) or down (dir -1), judged on the range alone */
+function scnSimilar(B,tf,F,ref,tq,dir,p){
+  const R=F&&scnRange(F,F.n); if(!R) return null; const key=B&&B.tf[tf]&&B.tf[tf].done&&B.tf[tf].N>=MEM.K*3?tf:'all', T=B&&B.tf[key]; if(!T||!T.done) return null; p=p||0;
+  const secWin=STUDY.win*(STUDY.sec[tf]||14400), q=memScale(T,scnRangeVec(F,R,dir,ref)), all=memNear(T,q,tq,MEM.K*4,secWin,null,scnDm()), nb=all.filter(c=>T.MK[c.r]===0).slice(0,MEM.K); if(nb.length<10) return null;
+  const base=memBase(T,tq,secWin), W=memRead(T,nb,1,p,base.long[p]), G=memRead(T,nb,-1,p,base.short[p]); return Object.assign(memDescribe(T,B,nb,1,p),{R,dir,key,n:nb.length,W,G});
+}
+/* what history shows, case by case (descriptive — not a test): per kind of moment and per range shape, how often a trade with the break and a trade against it reached target 1 before the stop and the average result after costs (first target shape) */
+function scnStats(B,key){
+  const T=B&&B.tf[key||'all']; if(!T||!T.done||!T.MK) return null; const mk=()=>({n:0,ww:0,aw:0,wv:0,av:0}), K=SCN.kinds.map(mk), S=SCN.shapes.map(mk), add=(o,r)=>{ o.n++; if(T.WT[r*8]===1) o.ww++; if(T.WT[r*8+2]===1) o.aw++; o.wv+=T.WT[r*8+1]; o.av+=T.WT[r*8+3]; };
+  for(let r=0;r<T.N;r++){ add(K[T.MK[r]],r); add(S[T.MS[r]],r); } const fin=o=>({n:o.n,withWin:o.n?o.ww/o.n:0,againstWin:o.n?o.aw/o.n:0,withNet:o.n?o.wv/o.n:0,againstNet:o.n?o.av/o.n:0});
+  return {n:T.N,kinds:K.map(fin),shapes:S.map(fin)};
+}
+function scnName(R){ return SCN.shapes[R.shape]; }
+function scnTxt(ev){ const R=ev.R; return scnName(R)+' of '+R.W+' candles, '+R.w1.toFixed(1)+' ATR wide · '+(ev.dir>0?'up':'down')+' side: '+SCN.txt[ev.k]; }
+/* what the neighbours say, in words */
+function scnReadTxt(r){ const f=x=>Math.round(x*100)+'%', top=Object.keys(r.bySym).sort((a,b)=>r.bySym[b]-r.bySym[a]).slice(0,4).map(s=>s.replace(/USDT$|USDC$/,'')+' '+r.bySym[s]).join(', ');
+  return 'similar to '+r.n+' remembered cases ('+top+') — a trade '+(r.with?'WITH the break':'AGAINST the break')+' reached target 1 before the stop in '+f(r.rawRate)+' of them (shrunk estimate '+f(r.p)+', lower bound '+f(r.lo)+'), average '+(r.evn>=0?'+':'')+r.evn.toFixed(2)+' ATR per trade after costs'; }
+if(typeof module!=='undefined') module.exports={SCN,scnPivots,scnFit,scnU,scnL,scnRangeW,scnRange,scnEventsAt,scnVec,scnBank,scnAdd,scnKey,scnReadings,scnLive,scnLook,scnSimilar,scnStats,scnRangeVec,scnDm,SCN_RANGE_DIMS,scnName,scnTxt,scnReadTxt};
 
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
@@ -7031,7 +7179,7 @@ function calibration(trades){
   const out={};
   ['live','backtest'].forEach(src=>{
     const rows=CAL_EDGES.slice(0,-1).map((_,i)=>({i,label:calLabel(i),n:0,w:0,sumR:0}));
-    trades.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED'&&t.eng!=='PLAY'&&t.eng!=='MEM'&&(t.src||'live')===src).forEach(t=>{ const r=rows[calBucket(t.score)]; r.n++; if(t.hit[0]) r.w++; r.sumR+=t.R; });
+    trades.filter(t=>t.state==='CLOSED'&&t.outcome!=='MISSED'&&t.eng!=='PLAY'&&t.eng!=='MEM'&&t.eng!=='SCN'&&(t.src||'live')===src).forEach(t=>{ const r=rows[calBucket(t.score)]; r.n++; if(t.hit[0]) r.w++; r.sumR+=t.R; });
     rows.forEach(r=>{ const ci=wilsonCI(r.w,r.n); r.rate=r.n?r.w/r.n:null; r.lo=ci[0]; r.hi=ci[1]; r.exp=r.n?r.sumR/r.n:null; });
     out[src]=rows; });
   return out;
@@ -7149,7 +7297,7 @@ const AUDIT={open:[],done:[],openCap:160,doneCap:600,seq:0,minN:20,edge:.15,adde
 const AUDIT_GROUPS={
   htf:'Higher-timeframe structure opposed', late:'Late long on a pumped coin', tier:'Conviction below the preset', prec:'Precision mode (second confirmation)', lead:'BTC moving against the trade',
   micro:'Order book / trade tape against', m1:'1-minute setup not SS-grade', floor:'Quality floor', story:'Setup story below your minimum',
-  struct:'Structure above the timeframe opposed (structure first)', play:'Playbook setup followed in shadow (not issued)', src:'Engine not measured — held back by "measured signals only" mode', mem:'Pattern-memory reading followed in shadow (not issued)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
+  struct:'Structure above the timeframe opposed (structure first)', play:'Playbook setup followed in shadow (not issued)', src:'Engine not measured — held back by "measured signals only" mode', mem:'Pattern-memory reading followed in shadow (not issued)', scn:'Scenario-memory reading followed in shadow (not issued)', shield:'Manipulation shield (fighting a pump / buying a distribution)',
   cost:'Stop too close — costs eat the risk',
   raid:'Raid first — unraided liquidity inside the stop range',
   guard:'Accuracy guard — held back after a string of stop-losses',
@@ -7818,7 +7966,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={guard:'auto',edge:'auto',play:'auto',mem:'auto',source:'all',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={guard:'auto',edge:'auto',play:'auto',mem:'auto',scn:'auto',source:'all',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -7952,6 +8100,7 @@ function evalTf(rec,id){
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F){ const lr=loneRecord(id,rp.F,rp.t,TFSIG.sec[id]); if(lr){ (rec.lone||(rec.lone={}))[id]=lr; GB.t=0; } } }catch(e){ ERR++; MK.lastErr=e; }   /* the unabsorbed-liquidity map reads the same features: no second pass over the candles */
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F&&id!=='1m') edgeObserve(EDGE_ST,rec.sym,id,rp.F,now); }catch(e){ ERR++; MK.lastErr=e; }
   try{ playScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }
+  try{ scnScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                      /* the scenario memory (mi_scenario.js): the story of the range that just broke / was raided / failed / was retested */
   try{ memScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                       /* the pattern memory (mi_memory.js): what followed the most similar past states of this market */                       /* the playbook (mi_play.js): proven setups on the newest finished candle */       /* the edge study (mi_edge.js): what did the market do after the raids / breaks it has already shown?  Read-only. */
   const W=tfWhyBox(id); W.scan++;
   try{ [1,-1].forEach(dir=>{ const d=sc.dirs[dir]; if(!d||d.forming) return; TFCUR={rec,dir}; DIAG.tfHit++; W.hit++; if(!d.ok){ (d.wait||[]).slice(0,3).forEach(w=>tfWhy(id,w)); if(!(SET.flow!=='strict'&&d.g&&gateWaiver(d.g).ok)) return; W.softPass=(W.softPass||0)+1; } else{ DIAG.tfGate++; W.pass++; } tryConfirmTf(rec,dir,id,sc,false); }); }finally{ TFCUR=null; }
@@ -8225,7 +8374,7 @@ function tryConfirm(rec,dir,again){
 function emitSignal(sig,rec){
   if(!sig.cat) sig.cat=(rec&&rec.cat)||'crypto';
   /* "measured only" (Settings → Signal source): the engines whose hit rate has not been proven on history are followed in the audit but issue nothing; the Playbook and the Pattern memory (and the test signal) still do */
-  if(SET.source==='measured'&&sig.mode!=='PLAYBOOK'&&sig.mode!=='MEMORY'&&sig.preset!=='TEST'){ DIAG.srcBlock=(DIAG.srcBlock||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,sig.dir,sig.tf||presetTf(sig.preset),'src','measured-only mode: this engine is not measured'); }catch(e){ ERR++; MK.lastErr=e; } } return null; }
+  if(SET.source==='measured'&&sig.mode!=='PLAYBOOK'&&sig.mode!=='MEMORY'&&sig.mode!=='SCENARIO'&&sig.preset!=='TEST'){ DIAG.srcBlock=(DIAG.srcBlock||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,sig.dir,sig.tf||presetTf(sig.preset),'src','measured-only mode: this engine is not measured'); }catch(e){ ERR++; MK.lastErr=e; } } return null; }
   const s=REG.add(sig,sig.preset||SET.preset); if(s!==sig) return s;
   DIAG.issued++; hook('signal',s,rec); hook('persist'); return s;
 }
@@ -8384,7 +8533,7 @@ async function studyRun(prog){
   if(STUDYC.running) return {ok:false,error:'already running'}; STUDYC.running=true;
   try{
     const picks=studyPick(); if(!picks.length) return {ok:false,error:'No markets are loaded yet — wait until the scanner has started, then try again.'};
-    const A=studyNew(), MB=memNew(), FB={}, cov=[], names=[]; let k=0, failed=0;       /* MB: the pattern memory is built from the very same candles — no extra download */
+    const A=studyNew(), MB=memNew(), SB=scnBank(), FB={}, cov=[], names=[]; let k=0, failed=0;       /* MB: the pattern memory is built from the very same candles — no extra download */
     for(const rec of picks){
       k++; prog('Downloading '+rec.sym+' ('+k+' of '+picks.length+')…'); const F={}, nn={}; let first=Infinity, last=0;
       for(const tf of STUDY.tfs){
@@ -8394,12 +8543,12 @@ async function studyRun(prog){
       prog('Studying '+rec.sym+' ('+k+' of '+picks.length+')…'); await sleep(0);
       const cost=studyCost(rec.sym,rec.cat), tfs=Object.keys(F); if(!tfs.length){ cov.push({sym:rec.sym,n:{},days:0}); continue; }
       const isBtc=stripMult(String(rec.base||''))==='BTC'&&rec.cat==='crypto'; if(isBtc) tfs.forEach(tf=>{ FB[tf]=F[tf]; });
-      tfs.forEach(tf=>{ studyAdd(A,studyCollect(F[tf],tf,F[STUDY.htf[tf]],cost),rec.sym); try{ memAdd(MB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } });   /* pooled counters and the per-market counters in one pass */
+      tfs.forEach(tf=>{ studyAdd(A,studyCollect(F[tf],tf,F[STUDY.htf[tf]],cost),rec.sym); try{ memAdd(MB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } try{ scnAdd(SB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Scenario memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } });   /* pooled counters and the per-market counters in one pass */
       names.push(rec.sym); cov.push({sym:rec.sym,n:nn,days:Math.round((last-first)/86400)});
     }
     if(!A.recs) return {ok:false,error:'Not enough history could be downloaded'+(failed?' ('+failed+' requests failed — the exchange may be refusing or rate-limiting; try again in a minute)':'')+'.'};
     const rep=studyReport(A,names,{at:Date.now(),syms:cov}); STUDYC.rep=rep; try{ localStorage.setItem(LS_STUDY,JSON.stringify(rep)); }catch(e){}
-    return {ok:true,rep,bank:MB};
+    return {ok:true,rep,bank:MB,scn:SB};
   }catch(e){ return {ok:false,error:(e&&e.message)||String(e)}; }
   finally{ STUDYC.running=false; }
 }
@@ -8419,13 +8568,14 @@ async function playLearnRun(prog){
   try{ const r=await studyRun(prog||(m=>{ PLAYC.msg=m; })); if(!r.ok){ PLAYC.msg='the last attempt failed: '+r.error; return r; }
     const P=playLearnNow(r.rep); PLAYC.msg=P.ok?'learned '+P.rules.length+' rule'+(P.rules.length===1?'':'s'):'nothing held up — '+P.why;
     let Mv=null; if(r.bank&&SET.mem!=='off'){ MEMC.learning=true; try{ Mv=await memLearnRun(r.bank,prog||(m=>{ PLAYC.msg=m; })); }catch(e){ MEMC.msg='the memory could not be judged: '+((e&&e.message)||e); mlog(MEMC.msg,'warn'); } finally{ MEMC.learning=false; } }
-    return {ok:true,rep:r.rep,P,Mv}; }
+    let Sv=null; if(r.scn&&SET.scn!=='off'){ SCNC.learning=true; try{ Sv=await scnLearnRun(r.scn,prog||(m=>{ PLAYC.msg=m; })); }catch(e){ SCNC.msg='the scenario memory could not be judged: '+((e&&e.message)||e); mlog(SCNC.msg,'warn'); } finally{ SCNC.learning=false; } }
+    return {ok:true,rep:r.rep,P,Mv,Sv}; }
   catch(e){ PLAYC.msg='the last attempt failed: '+((e&&e.message)||e); return {ok:false,error:PLAYC.msg}; }
   finally{ PLAYC.learning=false; }
 }
 function playTick(){
   if(SET.play==='off'||PLAYC.learning||STUDYC.running||!RUN.on) return;
-  const now=Date.now(), due=!PLAYC.P||now-PLAYC.P.at>=PLAYC.every||(SET.mem!=='off'&&MEMC.loaded&&!MEMC.B)||(SET.mem!=='off'&&MEMC.Mv&&now-MEMC.Mv.at>=PLAYC.every), ready=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated).length>=30;
+  const now=Date.now(), due=!PLAYC.P||now-PLAYC.P.at>=PLAYC.every||(SET.mem!=='off'&&MEMC.loaded&&!MEMC.B)||(SET.mem!=='off'&&MEMC.Mv&&now-MEMC.Mv.at>=PLAYC.every)||(SET.scn!=='off'&&SCNC.loaded&&!SCNC.B)||(SET.scn!=='off'&&SCNC.Mv&&now-SCNC.Mv.at>=PLAYC.every), ready=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated).length>=30;
   if(!due||!ready||now-PLAYC.lastTry<PLAYC.retry) return;
   playLearnRun().catch(()=>{});
 }
@@ -8481,17 +8631,20 @@ async function memLoad(){ try{ const r=await idbGet(IDB_KEY); if(r&&r.B&&r.Mv&&r
 memLoad();
 function memStatus(){ const st=memState(MEMC.Mv,Date.now()); return Object.assign({},st,{Mv:MEMC.Mv,mode:SET.mem||'auto',learning:MEMC.learning,msg:MEMC.msg,seen:MEMC.seen,match:MEMC.match,issued:MEMC.issued,held:MEMC.held,stale:MEMC.stale,veto:MEMC.veto,noRef:MEMC.noRef,lastIssue:MEMC.lastIssue,hasBank:!!MEMC.B}); }
 /* judge the bank by walk-forward, timeframe by timeframe, in slices so the screen stays smooth; keep the verdict and the bank */
-async function memLearnRun(B,prog){
+async function memJudge(B,keys,prog,label){
   memFinal(B); const V={};
-  for(const tf of STUDY.tfs){
-    prog&&prog('Memory: judging the '+tf+' history…'); const W=memWalkNew(B,tf); if(!W){ V[tf]={tf,ok:false,why:'not enough remembered states',gates:[],tried:0,passed:0}; continue; }
+  for(const tf of keys){
+    prog&&prog(label+': judging the '+tf+' history…'); const W=memWalkNew(B,tf); if(!W){ V[tf]={tf,ok:false,why:'not enough remembered states',gates:[],tried:0,passed:0}; continue; }
     let g=0; while(!memWalkStep(W,60)){ if(++g%3===0) await sleep(0); } V[tf]=memVerdict(W,B);
     if(V[tf].ok){                                                    /* does it also read markets it has never seen?  (every third crypto market is left out of the memory for this test) */
       const gate=V[tf].gates.find(x=>x.prof===V[tf].best&&x.ok), H=memHold(B), WH=H.length>=2?memWalkNew(B,tf,H):null;
-      if(WH){ prog&&prog('Memory: testing the '+tf+' reading on markets it has never seen…'); let g2=0; while(!memWalkStep(WH,60)){ if(++g2%3===0) await sleep(0); } V[tf].transfer=memTransferVerdict(WH,gate); } else V[tf].transfer={ok:false,n:0,why:'too few crypto markets to leave some out'};
+      if(WH){ prog&&prog(label+': testing the '+tf+' reading on markets it has never seen…'); let g2=0; while(!memWalkStep(WH,60)){ if(++g2%3===0) await sleep(0); } V[tf].transfer=memTransferVerdict(WH,gate); } else V[tf].transfer={ok:false,n:0,why:'too few crypto markets to leave some out'};
     }
   }
-  const Mv=memPack(V,B,Date.now()); MEMC.B=B; MEMC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok);
+  return memPack(V,B,Date.now());
+}
+async function memLearnRun(B,prog){
+  const Mv=await memJudge(B,STUDY.tfs,prog,'Memory'); MEMC.B=B; MEMC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok);
   MEMC.msg=ok.length?'memory confirmed on '+ok.join(', '):'memory built ('+B.n+' states) — no timeframe held up on history it had not seen';
   try{ await idbSet(IDB_KEY,{at:Mv.at,Mv,B}); }catch(e){ mlog('Memory could not be stored on this device ('+(e&&e.message)+') — it is kept until the page is closed','warn'); }
   hook('persist'); return Mv;
@@ -8512,6 +8665,34 @@ function memScan(rec,id,sc){
   studyEmit(rec,id,sc,F,dir,slip,M,{C:MEMC,eid:MEM.id,name:MEM.name,mode:'MEMORY',cluster:'MEM',grp:'mem',lbl:'memory',tag:'Pattern memory',tags:['Pattern memory','Measured edge'],whyK:{k:'mem',name:'Similar past states'},txt,ev8:ev8,strength:Math.min(.95,R.p),prof,planRule:{prof:R.prof},
     meta:{prof:R.prof,theta:R.theta,n:R.n,covered},gates:['Pattern memory: '+ev8,evC].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.mem==='shadow',
     extra:{memRead:{p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,bySym:R.bySym,near:R.near.slice(0,6)}},last:x=>{ MEMC.lastIssue=x; }});
+}
+/* ---------------- SCENARIO MEMORY (mi_scenario.js) ----------------
+   The same self-learning machinery as the pattern memory, but the unit is a whole consolidation story: the range (shape, length, tightness, touches, volume and wick behaviour inside) and the moment it was left — a close beyond the edge,
+   a wick that was rejected, a break that failed, a retest that held — with what a trade WITH and AGAINST that moment earned in the most similar cases of every market and timeframe.  Built from the very same downloads as the study,
+   judged by walk-forward on cases it had not seen (per timeframe and pooled), kept in IndexedDB.  SET.scn: 'auto' | 'shadow' | 'off'. */
+const SCNC={B:null,Mv:null,learning:false,msg:'',seen:0,match:0,issued:0,held:0,stale:0,veto:0,noRef:0,events:0,lastIssue:null,loaded:false}, IDB_SCN='scn1';
+async function scnLoad(){ try{ const r=await idbGet(IDB_SCN); if(r&&r.B&&r.Mv&&r.Mv.at&&!SCNC.B){ SCNC.B=r.B; SCNC.Mv=r.Mv; } }catch(e){} SCNC.loaded=true; }
+scnLoad();
+function scnStatus(){ const st=memState(SCNC.Mv,Date.now()); return Object.assign({},st,{Mv:SCNC.Mv,mode:SET.scn||'auto',learning:SCNC.learning,msg:SCNC.msg,seen:SCNC.seen,match:SCNC.match,issued:SCNC.issued,held:SCNC.held,stale:SCNC.stale,veto:SCNC.veto,noRef:SCNC.noRef,events:SCNC.events,lastIssue:SCNC.lastIssue,hasBank:!!SCNC.B}); }
+async function scnLearnRun(B,prog){
+  const Mv=await memJudge(B,STUDY.tfs.concat(['all']),prog,'Scenarios'); SCNC.B=B; SCNC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(k=>Mv.tfs[k].ok);
+  SCNC.msg=ok.length?'scenario memory confirmed on '+ok.join(', '):'scenario memory built ('+B.n+' cases) — nothing held up on cases it had not seen';
+  try{ await idbSet(IDB_SCN,{at:Mv.at,Mv,B}); }catch(e){ mlog('Scenario memory could not be stored on this device ('+(e&&e.message)+') — it is kept until the page is closed','warn'); }
+  hook('persist'); return Mv;
+}
+function scnScan(rec,id,sc){
+  if(SET.scn==='off'||!SCNC.B||!SCNC.Mv||STUDY.tfs.indexOf(id)<0) return; const st=memState(SCNC.Mv,Date.now()); if(st.state!=='active') return; const key=scnKey(SCNC.Mv,id); if(!key) return;
+  const covered=SCNC.Mv.series.indexOf(rec.sym)>=0, xf=SCNC.Mv.tfs[key].transfer;
+  if(!covered&&!(rec.cat==='crypto'&&xf&&xf.ok)) return;                                  /* the markets the cases were validated on — or any crypto market once the reading has also held on markets left out of the memory */
+  const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||SCN.tiers.indexOf(M.tier)<0||rec.stale) return;
+  if(!scnEventsAt(F,F.n-1).length) return; SCNC.events++;                                 /* only a candle that completes a scenario is read at all */
+  SCNC.seen++; const ref=rec.sym==='BTCUSDT'?null:memRefF(id); if(rec.sym!=='BTCUSDT'&&!ref){ SCNC.noRef++; return; }
+  const R=scnLive(SCNC.B,SCNC.Mv,id,F,ref,nowSec(),rec.sym); if(!R) return; if(R.veto){ SCNC.veto++; return; } if(!R.pass) return; SCNC.match++;
+  const bars=rec.bars, L=bars.length-1, dir=R.dir, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, ev=R.ev, nm=scnName(ev.R), side=R.with?'with the break':'against the break';
+  const txt=nm+' · '+SCN.txt[ev.k]+' · '+(dir>0?'long':'short')+' '+side, ev8=scnTxt(ev)+' — '+scnReadTxt(R), evC=memEvidence(SCNC.Mv,key), prof=STUDY.profiles[R.prof];
+  studyEmit(rec,id,sc,F,dir,slip,M,{C:SCNC,eid:SCN.id,name:SCN.name,mode:'SCENARIO',cluster:'SCN',grp:'scn',lbl:'scenario',tag:'Scenario',tags:['Scenario memory','Measured edge',nm,ev.k==='brk'?'Break':ev.k==='grab'?'Liquidity grab':ev.k==='fake'?'False break':'Retest',R.with?'With the break':'Against the break'],whyK:{k:'scn',name:'Range scenario'},txt,ev8,strength:Math.min(.95,R.p),prof,planRule:{prof:R.prof},
+    meta:{prof:R.prof,theta:R.theta,n:R.n,covered,key,kind:ev.k,shape:nm,with:R.with},gates:['Scenario: '+ev8,evC.replace('this timeframe',key==='all'?'the pooled reading (all timeframes)':'the '+key+' reading')].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.scn==='shadow',
+    extra:{scnRead:{p:R.p,lo:R.lo,ev:R.evn,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,key,kind:ev.k,shape:nm,W:ev.R.W,w1:ev.R.w1,with:R.with,bySym:R.bySym,near:R.near.slice(0,6),top:scnU(ev.R,i),bot:scnL(ev.R,i)}},last:x=>{ SCNC.lastIssue=x; }});
 }
 /* ---------------- back-test (same engine, same tracker rules, on real exchange history) ---------------- */
 /* a back-test signal is stored in a compact form (the full evidence text is not kept) */
@@ -8953,7 +9134,7 @@ function renderSignals(){
   try{ const gd=typeof guardNow==='function'?guardNow():null; if(gd&&gd.level>=1) top+='<div class="warn '+(gd.level>=2?'bad':'amb')+'"><b>Accuracy guard — '+(gd.level>=2?'paused':'tight')+'.</b> '+esc(gd.txt)+'. Held-back setups are still followed in the Performance audit, so you can see whether the guard paid.</div>'; }catch(e){}
   try{ if(typeof edgeLine==='function') top+=edgeLine(); }catch(e){}
   try{ if(typeof learnLine==='function') top+=learnLine(); }catch(e){}
-  if(SET.source==='measured') top+='<div class="warn info"><b>Measured-only mode.</b> Only signals that history confirmed (Playbook, Pattern memory) are issued; the other engines are followed in the audit. Change it in Settings → Signal source.</div>';
+  if(SET.source==='measured') top+='<div class="warn info"><b>Measured-only mode.</b> Only signals that history confirmed (Playbook, Pattern memory, Range scenarios) are issued; the other engines are followed in the audit. Change it in Settings → Signal source.</div>';
   top+=funnelStrip();
   setHTML('sigTop',top);
   renderCatChips(all); renderTfChips(all);
@@ -9187,7 +9368,8 @@ function renderSettings(){
     '<label class="note">Measured edge — the engine measures, on the candles of every market it scans, what price did after liquidity raids (did it turn, or keep going?). Where that is PROVEN to fail on this market right now (enough results, interval clear of 50%), raid-based signals are held back. Everywhere else nothing changes. Off = measure only</label>'+o('edge',[['auto','Auto — hold raid signals only where raids are proven to fail (default)'],['off','Off — measure only']])+
     '<label class="note">Playbook — the self-learning engine: it studies real exchange history by itself every few hours and issues signals only from setups that held up on history that did not choose them (hit rate 55% or more, costs included). Shadow = learn and follow what it would issue, issue nothing. Off = no learning, no signals</label>'+o('play',[['auto','Auto — learn and issue signals from proven setups (default)'],['shadow','Shadow — learn, follow it in the audit, issue nothing'],['off','Off']])+
     '<label class="note">Pattern memory — remembers how every candle of the big markets, metals and energy contracts looked and what followed, and reads the market now by the most similar past states. It signals only on the markets and timeframes where it held up on history it had not seen, and only above the confidence that history chose. Shadow = follow it in the audit, issue nothing</label>'+o('mem',[['auto','Auto — signals from confirmed timeframes (default)'],['shadow','Shadow — follow it in the audit, issue nothing'],['off','Off']])+
-    '<label class="note">Signal source — the older engines (ICT, structure, momentum …) have no measured proof that they beat chance. In measured-only mode they are still followed in the audit but issue nothing; only the Playbook and the Pattern memory — which signal when history confirmed them — appear. Expect far fewer signals, and none at all when history confirms nothing</label>'+o('source',[['all','All engines (default)'],['measured','Measured only — Playbook and Pattern memory']])+
+    '<label class="note">Range scenarios — reads the whole story of a consolidation (rectangle, triangle, wedge, channel) and what price did at its edge: a close beyond it, a rejected wick, a break that failed, a retest that held. It remembers what a trade with and against each such moment earned in every study market and timeframe, and signals only on the timeframes where that held up on cases it had not seen. Shadow = follow it in the audit, issue nothing</label>'+o('scn',[['auto','Auto — signals from confirmed readings (default)'],['shadow','Shadow — follow it in the audit, issue nothing'],['off','Off']])+
+    '<label class="note">Signal source — the older engines (ICT, structure, momentum …) have no measured proof that they beat chance. In measured-only mode they are still followed in the audit but issue nothing; only the Playbook, the Pattern memory and the Range scenarios — which signal when history confirmed them — appear. Expect far fewer signals, and none at all when history confirms nothing</label>'+o('source',[['all','All engines (default)'],['measured','Measured only — Playbook, Pattern memory, Range scenarios']])+
     '<label class="note">Precise mode — fewer, cleaner signals: class A only (every gate passed) and quality score 55 or higher (Strong / Prime). Press again to go back to normal</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn '+(SET.flow==='strict'&&SET.minQ>=55?'primary':'')+'" data-precise="on">Precise mode'+(SET.flow==='strict'&&SET.minQ>=55?' — ON':'')+'</button><button class="btn" data-precise="off">Normal</button></div>'+
     '<label class="note">Signal flow</label>'+o('flow',[['all','All: class A + class B, including setups with only ONE engine cluster behind them — the most signals'],['balanced','Balanced: class A + class B where the engines agree twice but the institutional read is only weak'],['strict','Strict: class A only']])+
     '<label class="note">Structure first — a trade must follow the structure of the timeframes ABOVE the one it is taken on (a 15m signal looks at the 1h and 4h, a 5m signal at the 15m, 1h and 4h …). Against it the signal is not issued; only a reversal with proof (a swept pool + a structure shift with displacement at an extreme of the bigger range) is issued, as class B at half size. Every kept-out setup is followed in the Performance audit, so you can see whether the rule pays</label>'+o('structure',[['first','On — against the structure above = not issued (default)'],['strict','Strict — also drop “partly against”, no reversal exception'],['off','Off — the old behaviour (a note only)']])+
@@ -9234,6 +9416,7 @@ function runSelfTest(){
   T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===6,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});
   T('No-skill baseline: a target 3 stops away is reached by chance about 25%, one 0.5 stops away about 67%',()=>{ const mk=(r,hit)=>({state:'CLOSED',outcome:hit?'WIN':'LOSS',tpR:[r,2*r,3*r],hit:[hit?1:0,0,0],costR:.1}); const a=noSkill(Array.from({length:40},(_,i)=>mk(3,i<10))), b=noSkill(Array.from({length:40},(_,i)=>mk(.5,i<27))), c=noSkill(Array.from({length:40},(_,i)=>mk(3,i<4))); return {ok:Math.abs(a.base-.25)<1e-9&&Math.abs(b.base-2/3)<1e-9&&a.verdict==='same'&&c.verdict==='below'&&noSkill([]).n===0,detail:Math.round(a.base*100)+'% / '+Math.round(b.base*100)+'% / '+c.verdict}; });
   T('Playbook: needs several proven rules clearly above luck, keeps accuracy first, and an empty or expired playbook raises nothing',()=>{ const r=(k)=>({k,tf:'15m',cond:'',prof:'a',tr:{n:90,mean:.2,win:.6},te:{n:40,mean:.1,win:.6,loss:.3,lo:.02}}); const ok=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:900,luck:1},1), few=playLearn({rules:[r('raid')],tried:900,luck:1},1), lucky=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:9000,luck:9},1); return {ok:ok.ok&&ok.rules.length===3&&!few.ok&&!lucky.ok&&playState(null,0).state==='none'&&playState({at:1,ok:true,rules:[{}]},1+PLAY.ttl+5).state==='expired',detail:ok.rules.length+' rules / '+few.why.slice(0,24)};});
+  T('Range scenarios: a consolidation and the close beyond its edge are found and described the same at any price level; a memory that was never built raises nothing',()=>{ const mk=(sc)=>{ let z=777; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; const add=(o,cl,w)=>{ c.push({time:1700000000+c.length*300,open:o,high:Math.max(o,cl)+w,low:Math.min(o,cl)-w,close:cl,volume:100+r()*20}); p=cl; }; for(let i=0;i<70;i++) add(p,p+(r()-.5)*.5*sc,.08*sc); const p0=p; for(let k=0;k<40;k++) add(p,p0+.84*Math.sin(2*Math.PI*(k+1)/12)*sc+(r()-.5)*.1*sc,.08*sc); add(p,p0+1.6*sc,.05*sc); return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), i=A.n-1, ea=scnEventsAt(A,i), eb=scnEventsAt(B2,i); let same=ea.length>0&&ea.length===eb.length&&ea[0].k==='brk'&&ea[0].dir===1; if(same){ const x=scnVec(A,i,ea[0],null), y=scnVec(B2,i,eb[0],null); for(let k=0;k<SCN.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; } const none=scnLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'; return {ok:same&&none,detail:SCN.D+' numbers per scenario'}; });
   T('Pattern memory: the state does not depend on the price level, needs a warm-up, and an unbuilt memory raises nothing',()=>{ const mk=(sc)=>{ let z=12345; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; for(let i=0;i<260;i++){ const o=p, cl=o*(1+(r()-.5)*.01); c.push({time:1700000000+i*300,open:o,high:Math.max(o,cl)*1.001,low:Math.min(o,cl)*.999,close:cl,volume:100+r()*50}); p=cl; } return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), x=memFeat(A,200,null), y=memFeat(B2,200,null); let same=!!x&&!!y&&x.length===MEM.D; for(let k=0;k<MEM.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; const none=memLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'&&memFeat(A,MEM.warm-1,null)===null; return {ok:same&&none,detail:MEM.D+' numbers per state'}; });
   T('Signal feed: audit is consistent',()=>{ const a=feedAudit(); return {ok:a.ok,detail:a.n+' signals, '+a.active+' active'}; });
   T('Live data: candles are in time order and internally consistent (high ≥ open/close ≥ low, no NaN)',()=>{ let n=0,bad=0,first=''; MK.syms.forEach(r=>{ if(!r.hist) return; const A=r.bars; for(let i=0;i<A.length;i++){ const b=A[i]; n++; const e=1e-12*Math.abs(b.c)+1e-12; const ok=fin(b.o)&&fin(b.h)&&fin(b.l)&&fin(b.c)&&fin(b.v)&&b.h>=Math.max(b.o,b.c)-e&&b.l<=Math.min(b.o,b.c)+e&&b.v>=0&&(i===0||b.t>A[i-1].t); if(!ok){ bad++; if(!first) first=r.sym+' @'+b.t; } } }); return {ok:bad===0&&n>0,detail:n.toLocaleString()+' candles checked'+(bad?', '+bad+' bad (first: '+first+')':'')}; });
@@ -9458,7 +9641,7 @@ function perfTable(map,labelFn){
 const SHARPE_NOTE='<div class="note">*Sharpe / Sortino here are per-trade ratios (mean R ÷ standard deviation of R, downside deviation for Sortino), not annualised, and are shown only from 5 trades. With few trades they are very noisy.</div>';
 function breakdowns(T){
   const g=(title,fn,lab)=>'<h4 class="mut" style="margin:16px 0 6px">'+title+'</h4>'+perfTable(groupPerf(T,fn),lab);
-  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k);
+  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k);
 }
 /* earlier part vs later part, and k chronological folds — the rules are fixed, so this tests stability, it does not fit anything */
 function stabilityBlock(trades,label){
@@ -9595,7 +9778,7 @@ function playLine(){
 }
 const PBUI={running:false,prog:''};
 async function learnUI(){
-  if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); } if(UI.tab==='perf') renderPerf(); };
+  if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); renderScenario(); } if(UI.tab==='perf') renderPerf(); };
   rer(); const r=await playLearnRun(t=>{ PBUI.prog=t; ['stProg','pbProg'].forEach(id=>{ const e=$(id); if(e) e.textContent=t; }); });
   PBUI.running=false; PBUI.prog=r.ok?'':r.error; rer(); if(UI.tab==='sigs') renderSignals();
 }
@@ -9677,14 +9860,73 @@ function memLine(){
     return '<div class="warn info"><b>Pattern memory</b>: not built yet — it learns together with the playbook a couple of minutes after start'+(S.msg?' ('+esc(S.msg)+')':'')+'.</div>';
   }catch(e){ return ''; }
 }
+/* ---------------- SCENARIO MEMORY (mi_scenario.js) ---------------- */
+const SBUI={tf:'15m',html:'',busy:false};
+const SCN_KIND={brk:'Close beyond the edge (break)',grab:'Wick beyond the edge, closed back inside (liquidity grab)',fake:'Break that closed back inside within 4 candles (false break)',retest:'Retest of the broken edge that held'};
+const scnKeyName=k=>k==='all'?'all timeframes pooled':k;
+/* the features of a market's newest finished candles on one timeframe (cached per market until a new candle closes) */
+function scnLiveF(r,tf){
+  const sc=r.tfEv&&r.tfEv[tf], F0=sc&&sc.deep&&sc.deep.rep&&sc.deep.rep.F; if(F0&&F0.n>SCN.wins[0]+10) return F0; const c=tfCandlesFor(r,tf); if(!c||c.length<SCN.wins[0]+10) return null;
+  const t=c[c.length-1].t, ch=r._sb||(r._sb={}), x=ch[tf]; if(x&&x.t===t) return x.F; const F=buildFeatures(toCandles(c),{tfSec:STUDY.sec[tf]}); ch[tf]={t,F}; return F;
+}
+/* the Lab scan: which scenarios just completed and which ranges are still forming, across the loaded markets of one timeframe, each compared with the remembered cases */
+function scnScanRun(tf){
+  const B=SCNC.B, pc=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.toFixed(2), nm=r=>String(r.sym).replace(/USDT$|USDC$/,'');
+  if(!B||!B.tf.all||!B.tf.all.done) return '<div class="note">The scenario memory has no cases yet — run the study first.</div>';
+  const Mv=SCNC.Mv, key=Mv?scnKey(Mv,tf):null, ok=!!key, recs=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated&&!r.stale).sort((a,b)=>(b.q24||0)-(a.q24||0)).slice(0,60), fresh=[], forming=[]; let looked=0;
+  recs.forEach(r=>{ const F=scnLiveF(r,tf); if(!F) return; looked++; const ref=r.sym==='BTCUSDT'?null:memRefF(tf);
+    try{ scnLook(B,tf,F,ref,nowSec(),0).forEach(x=>fresh.push({r,x})); }catch(e){}
+    try{ const R=scnRange(F,F.n); if(R){ const up=scnSimilar(B,tf,F,ref,nowSec(),1), dn=scnSimilar(B,tf,F,ref,nowSec(),-1), px=F.C[F.n-1], u=scnU(R,F.n-1), l=scnL(R,F.n-1), a=F.atr[F.n-1]; forming.push({r,R,up,dn,pos:(px-l)/Math.max(1e-12,u-l),toU:(u-px)/a,toL:(px-l)/a}); } }catch(e){} });
+  let h='<div class="note">'+looked+' markets read on '+esc(tf)+'. '+(ok?'This timeframe is <b>confirmed</b> ('+esc(scnKeyName(key))+') — a fresh scenario below with a reading above the chosen confidence becomes a signal by itself.':'This timeframe is <b>not confirmed</b> — what follows describes the past only; it is not a signal.')+'</div>';
+  h+='<h4 class="mut" style="margin:12px 0 6px">Scenarios that completed on the newest finished candle</h4>';
+  fresh.sort((a,b)=>b.x.p-a.x.p);
+  h+=fresh.length?'<div class="tw"><table class="t"><tr><th>Market</th><th>The range</th><th>The moment</th><th>Reading of the closest remembered cases</th><th>Average per trade (ATR, after costs)</th></tr>'+fresh.slice(0,14).map(o=>{ const x=o.x, R=x.ev.R; return '<tr><td>'+esc(nm(o.r))+'</td><td>'+esc(scnName(R))+' · '+R.W+' candles · '+R.w1.toFixed(1)+' ATR wide</td><td>'+esc(SCN.txt[x.ev.k])+' · '+(x.ev.dir>0?'up':'down')+' side</td><td><b>'+(x.with?'WITH the break':'AGAINST the break')+'</b> → '+(x.dir>0?'long':'short')+' · target 1 first in '+pc(x.rawRate)+' of '+x.n+' <span class="mut">(estimate '+pc(x.p)+', lower '+pc(x.lo)+(Mv&&ok&&x.p>=(Mv.tfs[key].gates.find(q=>q.prof===Mv.tfs[key].best&&q.ok)||{theta:1}).theta?' · clears the confirmed confidence':'')+')</span></td><td class="'+(x.evn>0?'up':'dn')+'">'+g(x.evn)+'</td></tr>'; }).join('')+'</table></div>':'<div class="note">No market completed a range scenario on its newest '+esc(tf)+' candle.</div>';
+  h+='<h4 class="mut" style="margin:14px 0 6px">Ranges still forming — and how the most similar remembered ranges ended</h4>';
+  forming.sort((a,b)=>Math.min(a.toU,a.toL)-Math.min(b.toU,b.toL));
+  const side=(s,w)=>s?'followed through '+pc(s.W.raw)+' · failed '+pc(s.G.raw)+' <span class="mut">('+s.n+')</span>':'–';
+  h+=forming.length?'<div class="tw"><table class="t"><tr><th>Market</th><th>Shape</th><th>Length · width</th><th>Touches (top / bottom)</th><th>Price in the range</th><th>If it breaks UP — similar ranges</th><th>If it breaks DOWN — similar ranges</th></tr>'+forming.slice(0,16).map(o=>'<tr><td>'+esc(nm(o.r))+'</td><td>'+esc(scnName(o.R))+'</td><td>'+o.R.W+' candles · '+o.R.w1.toFixed(1)+' ATR</td><td>'+o.R.tH+' / '+o.R.tL+'</td><td>'+Math.round(o.pos*100)+'% <span class="mut">('+o.toU.toFixed(1)+' ATR below the top, '+o.toL.toFixed(1)+' above the bottom)</span></td><td>'+side(o.up)+'</td><td>'+side(o.dn)+'</td></tr>').join('')+'</table></div><div class="note" style="margin-top:6px">"Followed through" = a trade with the break reached target 1 before the stop in that share of the most similar remembered breaks; "failed" = a trade against it did. 50% is chance for this target shape. Ranges are compared on their own shape only (the break has not happened).</div>':'<div class="note">No market has a defined range forming on '+esc(tf)+' right now.</div>';
+  return h;
+}
+function renderScenario(){
+  const el=$('scnBody'); if(!el) return; const S=scnStatus(), B=SCNC.B, ld=PBUI.running||PLAYC.learning||SCNC.learning, f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
+  let h='<div class="panel"><div class="ph"><h2>RANGE SCENARIOS — HOW BREAKS, RAIDS AND RETESTS REALLY ENDED</h2><span class="sub">'+(S.mode==='off'?'switched off':S.state==='active'?S.ok.length+' reading'+(S.ok.length===1?'':'s')+' confirmed':S.state==='empty'?'nothing held up':S.state)+'</span></div><div class="pb">';
+  h+='<div class="note">This engine reads the whole story of a consolidation, not a single candle: the range (rectangle, ascending / descending / symmetrical triangle, wedge, channel — how long, how tight, how often each edge was touched, volume and wick behaviour inside) and what price did at its edge — a close beyond it, a wick that was rejected, a break that failed within 4 candles, or a retest that held. Every such moment in every study market and timeframe is remembered together with what a trade WITH and AGAINST it would have earned. A live case is read by its most similar remembered cases. Whether it is a genuine break, a false break or a liquidity grab is therefore decided by what followed similar cases — not by a rule. A timeframe counts only if this held on cases that did not choose it, and was not simply the drift of the period.</div>';
+  h+='<div style="margin:8px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.Mv&&S.Mv.at?' · built '+new Date(S.Mv.at).toLocaleString()+' · '+S.Mv.states+' remembered cases':'')+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
+  if(S.Mv&&S.Mv.tfs){
+    h+='<div class="tw"><table class="t"><tr><th>Reading</th><th>Verdict</th><th>Chosen on earlier cases</th><th>Confirmed on the last part (never used for choosing)</th></tr>'+Object.keys(S.Mv.tfs).map(k=>{ const v=S.Mv.tfs[k], g=v.gates.find(x=>x.prof===v.best&&x.ok)||v.gates.find(x=>x.theta!=null)||null, xf=v.transfer; return '<tr><td>'+esc(scnKeyName(k))+'</td><td>'+(v.ok?'<b class="up">confirmed</b>':'<span class="mut">not confirmed</span>')+(v.ok?(xf?(xf.ok?'<div class="note"><b>Also holds on unseen markets</b> ('+xf.n+' cases, '+f(xf.win)+', '+z(xf.mean)+' ATR) — any crypto market</div>':'<div class="note" title="'+esc(xf.why||'')+'">Not proven on unseen markets — only the ones it remembers</div>'):''):'<div class="note">'+esc(v.why)+'</div>')+'</td><td>'+(g&&g.val?g.val.n+' cases at confidence '+f(g.theta)+'+ · target 1 first '+f(g.val.win)+' · '+z(g.val.mean)+' ATR':'–')+'</td><td>'+(g&&g.test?g.test.n+' cases · target 1 first '+f(g.test.win)+' · '+z(g.test.mean)+' ATR after costs · '+z(g.test.lift)+' above the period itself':'–')+'</td></tr>'; }).join('')+'</table></div>';
+    h+='<div class="note" style="margin-top:6px">Gates tried: '+S.Mv.tried+'; about '+S.Mv.luck+' would pass by luck alone. Markets in the memory: '+S.Mv.series.map(x=>esc(x.replace(/USDT$|USDC$/,''))).join(', ')+'.</div>'; }
+  h+='<div class="tb"><button class="btn pri" id="pbLearn"'+(ld?' disabled':'')+'>'+(ld?'Learning…':'Learn from real history now')+'</button><span class="note" id="pbProg">'+esc(PBUI.prog||'')+'</span></div>';
+  const st=B?scnStats(B,'all'):null;
+  if(st){
+    h+='<h4 class="mut" style="margin:14px 0 6px">What history shows — '+st.n+' remembered cases (a description, not a test)</h4><div class="tw"><table class="t"><tr><th>The moment</th><th>Cases</th><th>A trade WITH it reached target 1 first</th><th>average</th><th>A trade AGAINST it reached target 1 first</th><th>average</th></tr>'
+      +st.kinds.map((k,i)=>'<tr><td>'+esc(SCN_KIND[SCN.kinds[i]])+'</td><td>'+k.n+'</td><td>'+(k.n?f(k.withWin):'–')+'</td><td class="'+(k.withNet>0?'up':'dn')+'">'+(k.n?z(k.withNet):'–')+'</td><td>'+(k.n?f(k.againstWin):'–')+'</td><td class="'+(k.againstNet>0?'up':'dn')+'">'+(k.n?z(k.againstNet):'–')+'</td></tr>').join('')+'</table></div>';
+    h+='<div class="tw" style="margin-top:8px"><table class="t"><tr><th>The range shape</th><th>Cases</th><th>WITH the break</th><th>average</th><th>AGAINST the break</th><th>average</th></tr>'
+      +st.shapes.map((k,i)=>'<tr><td>'+esc(SCN.shapes[i])+'</td><td>'+k.n+'</td><td>'+(k.n?f(k.withWin):'–')+'</td><td class="'+(k.withNet>0?'up':'dn')+'">'+(k.n?z(k.withNet):'–')+'</td><td>'+(k.n?f(k.againstWin):'–')+'</td><td class="'+(k.againstNet>0?'up':'dn')+'">'+(k.n?z(k.againstNet):'–')+'</td></tr>').join('')+'</table></div>';
+    h+='<div class="note" style="margin-top:6px">Target 1 = 1 ATR, stop 1 ATR, closed at candle '+STUDY.win+', costs included in the averages. 50% is chance for this shape. These are pooled over every case, so they show what is typical; the verdicts above show whether the closest-case reading adds anything.</div>';
+    h+='<h4 class="mut" style="margin:14px 0 6px">Look at the markets now</h4><div class="tb"><select id="scTf" class="ctl">'+STUDY.tfs.map(t=>'<option'+(t===SBUI.tf?' selected':'')+'>'+t+'</option>').join('')+'</select> <button class="btn" id="scGo">Find ranges and scenarios</button></div><div id="scOut">'+(SBUI.html||'')+'</div>';
+  } else h+='<div class="note">Nothing is remembered yet — press the button above (it downloads real history; a few minutes).</div>';
+  setHTML('scnBody',h+'</div></div>');
+}
+function scnBlock(){
+  try{
+    const S=scnStatus(), live=REG.trades('live').filter(t=>t.eng==='SCN');
+    let h='<div class="panel"><div class="ph"><h2>RANGE SCENARIOS — LIVE RECORD</h2><span class="sub">'+(S.mode==='off'?'switched off':S.state==='active'?S.ok.length+' reading'+(S.ok.length===1?'':'s')+' confirmed':S.state==='empty'?'nothing held up':S.state)+'</span></div><div class="pb">';
+    h+='<div style="margin:4px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
+    h+='<div class="note">Since this page opened: '+S.events+' candles completed a range scenario on a remembered / proven market · '+S.match+' cleared the confidence the validation chose · '+S.issued+' signal'+(S.issued===1?'':'s')+' issued · '+S.held+' held back (shield / cost / guard / shadow) · '+S.stale+' skipped because price had already moved · '+S.veto+' vetoed for a market the memory does not suit. Details and the scan: Lab tab.</div>';
+    if(live.length&&!perf(live).n) h+='<div class="note" style="margin-top:10px">The scenario engine has '+live.length+' signal'+(live.length===1?'':'s')+' open and none closed yet — its record starts when the first one closes.</div>';
+    if(live.length&&perf(live).n){ const L=perf(live), N=noSkill(live); h+='<h4 class="mut" style="margin:14px 0 6px">The scenario engine\'s own live record</h4><div class="grid g4"><div class="metric"><label>Closed</label><b>'+L.n+'</b><small>'+L.wins+' wins · '+L.losses+' losses</small></div><div class="metric"><label>Win rate [95% CI]</label><b>'+fCI(L)+'</b><small>target 1 reached</small></div><div class="metric"><label>Average R</label><b>'+fR(L.avgR)+'</b><small>after costs</small></div><div class="metric"><label>Versus chance</label><b>'+(N.n?(N.diff>=0?'+':'')+Math.round(N.diff*100)+' pts':'–')+'</b><small>'+(N.n?N.verdict==='above'?'above':N.verdict==='below'?'below':N.verdict==='same'?'about the same':'too few':'')+'</small></div></div><div class="note" style="margin-top:6px">Read this only with about 30 closed signals.</div>'; }
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
 /* one short line for the Signals tab: the state of both self-learning engines (the cards stay near the top; details are in the Lab and Performance tabs) */
 function learnLine(){
   try{
-    const pOff=SET.play==='off', mOff=SET.mem==='off'; if(pOff&&mOff) return '';
-    const P=pOff?null:playStatus(), M=mOff?null:memStatus(), busy=(P&&P.learning)||(M&&M.learning)||PBUI.running, parts=[];
+    const pOff=SET.play==='off', mOff=SET.mem==='off', sOff=SET.scn==='off'; if(pOff&&mOff&&sOff) return '';
+    const P=pOff?null:playStatus(), M=mOff?null:memStatus(), Sc=sOff?null:scnStatus(), busy=(P&&P.learning)||(M&&M.learning)||(Sc&&Sc.learning)||PBUI.running, parts=[];
     if(P) parts.push('Playbook '+(P.state==='active'?P.rules.length+' rule'+(P.rules.length===1?'':'s'):P.state==='empty'?'found nothing':'not learned yet')+(SET.play==='shadow'?' (shadow)':''));
     if(M) parts.push('Memory '+(M.state==='active'?M.ok.join('/')+' confirmed':M.state==='empty'?'found nothing':'not built yet')+(SET.mem==='shadow'?' (shadow)':''));
-    const iss=(P?P.issued:0)+(M?M.issued:0), act=(P&&P.state==='active')||(M&&M.state==='active');
+    if(Sc) parts.push('Scenarios '+(Sc.state==='active'?Sc.ok.map(scnKeyName).join('/')+' confirmed':Sc.state==='empty'?'found nothing':'not built yet')+(SET.scn==='shadow'?' (shadow)':''));
+    const iss=(P?P.issued:0)+(M?M.issued:0)+(Sc?Sc.issued:0), act=(P&&P.state==='active')||(M&&M.state==='active')||(Sc&&Sc.state==='active');
     return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: '+parts.join(' · ')+(busy?' · studying history…':act?' · '+iss+' issued':' · no measured signals yet')+'</div>';
   }catch(e){ return ''; }
 }
@@ -9710,7 +9952,7 @@ function renderPerf(){
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
-  h+=noSkillBlock(live)+playBlock()+memBlock();
+  h+=noSkillBlock(live)+playBlock()+memBlock()+scnBlock();
   h+=edgeBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   h+='<div class="panel"><div class="ph"><h2>STABILITY (EARLIER vs LATER TRADES)</h2><span class="sub">live signals, chronological</span></div><div class="pb">'+stabilityBlock(live)+'<div class="note" style="margin-top:6px">The detection rules are fixed — nothing is fitted to these trades — so a large gap between the earlier and later part, or between folds, means the result is not stable.</div></div></div>';
@@ -9738,7 +9980,7 @@ function renderBT(){
     h+='<div class="panel"><div class="ph"><h2>STAGE-ALERT PRECISION (BACK-TEST)</h2></div><div class="pb">'+alertTable(alertStats(BT.alerts))+'</div></div>';
     h+='<div class="panel"><div class="ph"><h2>CONFIDENCE CALIBRATION</h2></div><div class="pb">'+calTable()+'</div></div>';
   }
-  setHTML('btBody',h); renderMemory(); renderStudy();
+  setHTML('btBody',h); renderMemory(); renderScenario(); renderStudy();
 }
 async function runBacktestUI(){
   if(BTrun) return; BTrun=true; renderBT(); const prog=t=>{ const e=$('btProg'); if(e) e.textContent=t; };
@@ -9853,6 +10095,7 @@ function bind(){ fillEngineFilter();
     if(e.target.id==='btRun') runBacktestUI();
     if(e.target.id==='stRun'||e.target.id==='pbLearn') learnUI();
     if(e.target.id==='mfGo'){ MFUI.sym=$('mfSym').value; MFUI.tf=$('mfTf').value; try{ MFUI.html=memFindRun(MFUI.sym,MFUI.tf); }catch(err){ MFUI.html='<div class="note">Could not read this market: '+esc(err.message)+'</div>'; } renderMemory(); }
+    if(e.target.id==='scGo'){ SBUI.tf=$('scTf').value; try{ SBUI.html=scnScanRun(SBUI.tf); }catch(err){ SBUI.html='<div class="note">Could not scan: '+esc(err.message)+'</div>'; } renderScenario(); }
     if(e.target.id==='stCopy'&&STUDYC.rep) copyText(studyText(STUDYC.rep),e.target);
     if(e.target.id==='perfCsv'){ const csv=tradesCsv(REG.trades('live')), box=$('perfCsvBox'); if(box){ box.style.display='block'; box.value=csv; box.focus(); box.select(); } copyText(csv,e.target); }
     if(e.target.id==='btClear'&&confirm('Delete all recorded signals, alerts and suppressed-setup records from this browser?')){ REG.sigs=[]; REG.alerts=[]; REG.lastKey={}; SUPP.length=0; save(); renderSettings(); renderSignals(); }
@@ -9865,8 +10108,8 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v21 · 2026-12-03';
-function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · MEMORY · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
+const APP_BUILD='v22 · 2026-12-04';
+function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · SCENARIOS · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
 async function boot(){
   stampBuild(); loadAll(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
   window.addEventListener('beforeunload',save);
