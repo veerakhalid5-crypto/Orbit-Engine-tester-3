@@ -324,6 +324,70 @@ body{background:
 @media(max-width:600px){.top .tag.build{display:inline-block;font-size:9px;padding:3px 7px}.top h1{font-size:13.5px}}
 /* sticky detail header: solid, so the table rows scrolling under it never show through */
 .sheet .hd{background:#06080A;border-bottom:1px solid #1a2a3d;box-shadow:0 6px 14px -8px #000}
+
+/* ================= v26 — layout and motion (additive: nothing above is removed) =================
+   Rules: only transform and opacity are animated (the GPU does it, the page thread stays free for scanning);
+   a card enters ONCE (class .enter is set by patchCards) and never again on a refresh; endless animations are
+   capped; Settings → Motion (full / light / off) and the device's own "reduce motion" switch everything off. */
+:root{--ease:cubic-bezier(.2,.8,.2,1);--ease-s:cubic-bezier(.34,1.56,.64,1)}
+
+/* -- the signal list: enter once, stagger, no re-run on refresh -- */
+#sigActive .signal-card{animation:none}
+#sigActive .signal-card.enter{animation:cardin .6s var(--ease) both;animation-delay:calc(var(--i,0)*65ms)}
+#sigActive .signal-card.just-arrived{animation:arr 2.4s ease-out}
+#sigActive .signal-card.enter.just-arrived{animation:cardin .6s var(--ease) both,arr 2.4s ease-out .45s}
+@keyframes cardin{from{opacity:0;transform:translateY(18px) scale(.97)}to{opacity:1;transform:none}}
+/* the lit edge of a card slides with transform (compositor only) instead of re-painting a background every frame; only the first 12 cards move */
+.signal-card.buy::before,.signal-card.sell::before{width:100%;right:auto;background-size:auto;background-image:linear-gradient(90deg,transparent,var(--green),transparent);animation:edge 4.8s linear infinite;will-change:transform}
+.signal-card.sell::before{background-image:linear-gradient(90deg,transparent,var(--red),transparent)}
+@keyframes edge{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+#sigActive .signal-card:nth-child(n+13)::before{animation:none;opacity:.35;transform:none}
+#sigActive .signal-card:nth-child(n+13).buy::before,#sigActive .signal-card:nth-child(n+13).sell::before{will-change:auto}
+
+/* -- tabs and touch feedback -- */
+section[id^="v-"]:not([hidden]){animation:fadein .28s ease-out}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+section[id^="v-"]:not([hidden])>*{animation:viewin .5s var(--ease) both}
+section[id^="v-"]:not([hidden])>*:nth-child(2){animation-delay:.05s}section[id^="v-"]:not([hidden])>*:nth-child(3){animation-delay:.1s}section[id^="v-"]:not([hidden])>*:nth-child(4){animation-delay:.15s}section[id^="v-"]:not([hidden])>*:nth-child(5){animation-delay:.2s}section[id^="v-"]:not([hidden])>*:nth-child(n+6){animation-delay:.25s}
+.btn,.tab,.chipbtn,.seg button,.chip{transition:transform .18s var(--ease),background .22s,border-color .22s,box-shadow .28s,color .22s}
+.btn:active,.tab:active,.chipbtn:active,.seg button:active{transform:scale(.95)}
+#sigActive .signal-card:active{transform:scale(.988)}
+.tab svg{transition:transform .4s var(--ease-s),filter .3s}.tab.on svg{transform:translateY(-1px) scale(1.12);filter:drop-shadow(0 0 6px var(--cyan))}
+.tab .bd{animation:pop .5s var(--ease-s) both}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+.badge.top{background-image:linear-gradient(110deg,transparent 30%,#F6D66B44 50%,transparent 70%);background-size:220% 100%;animation:shine 3.2s linear infinite}
+.meter i,.bar i,.prog i,.sc-bar i,.gbar i{transition:width .8s var(--ease)}
+[class*="needle"],.mood-dot,.gauge i{transition:left .9s var(--ease)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;border-radius:8px}
+
+/* -- the status dock above the signal cards -- */
+.dock{margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#101826,#0c121c);overflow:hidden;transition:border-color .3s,box-shadow .3s}
+.dock.lv-warn{border-color:#5b4817}.dock.lv-bad{border-color:#6b2431;box-shadow:0 0 18px #EF444422}
+.dock-h{all:unset;box-sizing:border-box;width:100%;min-height:44px;display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;font:600 12px var(--mono);color:var(--text);-webkit-tap-highlight-color:transparent}
+.dock-h:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.dk-dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green);flex:none;animation:pulse 2.2s ease-in-out infinite}
+.dk-dot.lv-warn{background:var(--amber);box-shadow:0 0 10px var(--amber)}.dk-dot.lv-bad{background:var(--red);box-shadow:0 0 10px var(--red)}
+.dk-t{font-weight:800;letter-spacing:.3px;white-space:nowrap}
+.dk-s{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dk-c{flex:none;color:var(--cyan);font-size:11px}.dk-c::after{content:" ▾";display:inline-block;transition:transform .35s var(--ease)}.dock.open .dk-c::after{transform:rotate(180deg)}
+.dock-b{display:grid;grid-template-rows:0fr;transition:grid-template-rows .4s var(--ease)}.dock.open .dock-b{grid-template-rows:1fr}
+.dock-in{min-height:0;overflow:hidden}
+.dock-pad{padding:2px 10px 4px;opacity:0;transform:translateY(-8px);transition:opacity .3s,transform .4s var(--ease)}.dock.open .dock-pad{opacity:1;transform:none;transition-delay:.06s}
+.dock-pad .warn,.dock-pad .note.funnel{margin-bottom:8px}
+@media(max-width:1000px){.dock{margin-top:10px}}
+
+/* -- phone: one compact control row, header on one line -- */
+@media(max-width:600px){
+  .toolbar{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-top:8px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.toolbar::-webkit-scrollbar{display:none}
+  .toolbar>*{flex:none}.toolbar .btn{padding:8px 10px;min-height:38px;font-size:12px}.toolbar #presetSel{min-width:92px}
+  .toolbar #testBtn .lb,.toolbar #setBtn .lb,.toolbar #clearBtn .lb{display:none}.toolbar .ic{font-size:15px;line-height:1}
+  .top h1{white-space:nowrap}.top .pill{min-width:0;flex:0 1 auto;overflow:hidden}.top .pill b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+  .top .tag.build .bx{display:none}
+  .health-strip{padding-top:8px}
+}
+
+/* -- motion switches -- */
+body.mo-lite *,body.mo-lite *::before,body.mo-lite *::after{animation-iteration-count:1!important}
+body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!important;transition:none!important}
 </style>
 </head>
 <body>
@@ -348,17 +412,17 @@ body{background:
   <div class="main">
     <header class="top">
       <h1 id="viewTitle">LIVE SIGNALS</h1><span class="sp"></span>
-      <span class="tag build" id="hBuild" title="Which version of the app this file is">v22</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
+      <span class="tag build" id="hBuild" title="Which version of the app this file is">v26</span><span class="tag" id="hSession">SESSION</span><span class="tag" id="hRegime">REGIME</span>
       <span class="pill" id="statusPill"><span class="dot" id="dStatus"></span><b id="tStatus">STARTING</b></span>
     </header>
     <div class="ticker"><div class="ticker-inner" id="tickerInner"></div></div>
     <div class="toolbar">
       <button class="btn go" id="scanBtn">● SCANNING</button>
       <select class="ctl" id="presetSel" title="Signal preset"><option value="ELITE">Elite</option><option value="STRICT">Strict</option><option value="BALANCED">Balanced</option><option value="EARLY">Early</option><option value="ENGINE">Engine-led</option></select>
-      <button class="btn" id="testBtn" title="Creates one clearly-labelled TEST signal on the live price to check the pipeline (excluded from all statistics)">▶ Test signal</button>
-      <button class="btn" id="setBtn">⚙ Settings</button>
+      <button class="btn" id="testBtn" title="Creates one clearly-labelled TEST signal on the live price to check the pipeline (excluded from all statistics)"><span class="ic">▶</span><span class="lb"> Test signal</span></button>
+      <button class="btn" id="setBtn"><span class="ic">⚙</span><span class="lb"> Settings</span></button>
       <button class="btn" id="bSound" title="Sound alerts">🔔</button>
-      <button class="btn ghost" id="clearBtn" title="Remove TEST signals">Clear tests</button>
+      <button class="btn ghost" id="clearBtn" title="Remove TEST signals"><span class="ic">✕</span><span class="lb">Clear tests</span></button>
     </div>
     <div class="health-strip" id="healthStrip"></div>
     <main class="wrap">
@@ -2353,7 +2417,7 @@ function dMeanRev(F,t,out){
   if(!(d>0?F.C[t]>F.O[t]&&F.C[t]>F.C[t-1]:F.C[t]<F.O[t]&&F.C[t]<F.C[t-1])) return;
   let ex=d>0?Infinity:-Infinity; for(let j=t-2;j<=t;j++) ex=d>0?Math.min(ex,F.L[j]):Math.max(ex,F.H[j]);
   const sw=_recentSweep(F,t,d,4);
-  out.push(_hit('E20','Z-score extreme reversion',d,.38+clip((Math.abs(z)-2.3)/1.5,0,.2)+.07+(sw?.06:0)+(fin(Q.pctB[t])&&(d>0?Q.pctB[t]<.05:Q.pctB[t]>.95)?.04:0),['price is '+Math.abs(z).toFixed(1)+' standard deviations from its 50-bar mean in a '+rg.label.toLowerCase()+' market; mean-reversion half-life ≈ '+ou.halfLife.toFixed(0)+' bars','the latest bar is already turning back toward the mean'],{inval:ex-d*.3*a,tgt:fin(Q.bbMid[t])?[Q.bbMid[t]]:null,age:0}));
+  out.push(_hit('E20','Z-score extreme reversion',d,.38+clip((Math.abs(z)-2.3)/1.5,0,.2)+.07+(sw?.06:0)+(fin(Q.pctB[t])&&(d>0?Q.pctB[t]<.05:Q.pctB[t]>.95)?.04:0),['price is '+Math.abs(z).toFixed(1)+' standard deviations from its 50-bar mean in a '+rg.label.toLowerCase()+' market; mean-reversion half-life ≈ '+ou.halfLife.toFixed(0)+' bars','the latest bar is already turning back toward the mean'],{inval:ex-d*.3*a,tgt:fin(Q.bbMid[t])?[Q.bbMid[t]]:null,age:0,meta:{reversal:true}}));
 }
 const HARM=[ /* ratios are fractions of XA unless noted; bullish form shown (mirror for bearish) */
   {n:'Gartley',b:[.58,.66],d:[.74,.82],bc:[.38,.886]},{n:'Bat',b:[.36,.52],d:[.85,.92],bc:[.38,.886]},
@@ -2378,7 +2442,7 @@ function dHarmonic(F,t,out){
   const ABCD=Math.abs(bc-.618)<=.17&&true; if(!hits.length&&ABCD){                     /* AB=CD: D where CD equals AB */
     const Dp=C.p-d*AB, zl=Dp-.4*a, zh=Dp+.4*a; if(d>0?(F.L[t]<=zh&&F.L[t]>=zl-.5*a&&F.C[t]>F.O[t]&&F.C[t]>zl+.3*a):(F.H[t]>=zl&&F.H[t]<=zh+.5*a&&F.C[t]<F.O[t]&&F.C[t]<zh-.3*a)) hits.push({n:'AB=CD',fit:.8,Dp,dr:null}); }
   if(!hits.length) return; hits.sort((x,y)=>y.fit-x.fit); const h=hits[0], CD=Math.abs(C.p-h.Dp);
-  out.push(_hit('E24',h.n+(d>0?' (bullish)':' (bearish)'),d,.4+clip(h.fit-.7,0,.3)*.4+(F.rv[t]>=1.2?.04:0)+(h.n==='AB=CD'?-.04:.04)+(_recentSweep(F,t,d,3)?.06:0),[h.n+' pattern X-A-B-C complete (B retraces '+bRet.toFixed(2)+' of XA, '+(h.n==='Cypher'?'C extends '+h.xc.toFixed(2)+' of XA':'BC '+bc.toFixed(2)+' of AB')+'); price reached the projected reversal zone near '+pf(h.Dp)+' and turned'],{inval:d>0?Math.min(F.L[t],h.Dp)-.4*a:Math.max(F.H[t],h.Dp)+.4*a,tgt:[h.Dp+d*.382*CD,h.Dp+d*.618*CD],age:0}));
+  out.push(_hit('E24',h.n+(d>0?' (bullish)':' (bearish)'),d,.4+clip(h.fit-.7,0,.3)*.4+(F.rv[t]>=1.2?.04:0)+(h.n==='AB=CD'?-.04:.04)+(_recentSweep(F,t,d,3)?.06:0),[h.n+' pattern X-A-B-C complete (B retraces '+bRet.toFixed(2)+' of XA, '+(h.n==='Cypher'?'C extends '+h.xc.toFixed(2)+' of XA':'BC '+bc.toFixed(2)+' of AB')+'); price reached the projected reversal zone near '+pf(h.Dp)+' and turned'],{inval:d>0?Math.min(F.L[t],h.Dp)-.4*a:Math.max(F.H[t],h.Dp)+.4*a,tgt:[h.Dp+d*.382*CD,h.Dp+d*.618*CD],age:0,meta:{reversal:true}}));
 }
 function dKalman(F,t,out){
   const k=qKalman(F,t,150); if(!k||!k.flip) return; const a=F.atr[t], rg=F.regimeAt(t); if(rg.state==='CHOP') return; const d=k.dir;
@@ -2406,7 +2470,7 @@ function dRelValue(F,t,out,o){
   const cum=res.reduce((s,v)=>s+v,0), z=cum/(f.sd*Math.sqrt(res.length)); if(Math.abs(z)<2.8) return; const d=-Math.sign(z);
   if(!(d>0?F.C[t]>F.O[t]&&F.C[t]>F.C[t-1]:F.C[t]<F.O[t]&&F.C[t]<F.C[t-1])||F.rv[t]>1.5) return;
   let ex=d>0?Infinity:-Infinity; for(let j=t-3;j<=t;j++) ex=d>0?Math.min(ex,F.L[j]):Math.max(ex,F.H[j]);
-  out.push(_hit('E39','Beta-adjusted relative-value reversion',d,.38+clip((Math.abs(z)-2.8)*.06,0,.1)+.04,['after removing BTC beta ('+f.b.toFixed(2)+') the coin has '+(z>0?'out':'under')+'performed BTC by '+Math.abs(z).toFixed(1)+' standard deviations over the last '+res.length+' bars and is turning back'],{inval:ex-d*.3*a,age:0}));
+  out.push(_hit('E39','Beta-adjusted relative-value reversion',d,.38+clip((Math.abs(z)-2.8)*.06,0,.1)+.04,['after removing BTC beta ('+f.b.toFixed(2)+') the coin has '+(z>0?'out':'under')+'performed BTC by '+Math.abs(z).toFixed(1)+' standard deviations over the last '+res.length+' bars and is turning back'],{inval:ex-d*.3*a,age:0,meta:{reversal:true}}));
 }
 
 /* ================= live engines (candidates only: order book · derivatives · other venues · tape) ================= */
@@ -3343,7 +3407,7 @@ function dTPO(F,t,out){
       'The next completed period closed back '+(up?'above':'below')+' the tail at '+pf(nx.c)+' and no candle has traded back into the tail since ('+age+' candle'+(age===1?'':'s')+' after the period ended)',
       'Textbook reading: a tail marks where the auction ended; price is expected to rotate back to the value of the day ('+(tg.length?tg.map(pf).join(' → '):'POC '+pf(prof.poc))+') — not a measured probability'],
       {inval,tgt:tg.length?tg:null,entry:[Math.min(eLo,eHi),Math.max(eLo,eHi)>Math.min(eLo,eHi)?Math.max(eLo,eHi):Math.min(eLo,eHi)+.1*a],age,lvl:tailEdge,
-        meta:{model:'Market profile — single-print tail ('+(up?'low':'high')+' excess)',expect:'the single prints show the auction ended at '+pf(ext)+'; price is expected to rotate back toward the day\'s value (POC '+pf(prof.poc)+')',
+        meta:{reversal:true,model:'Market profile — single-print tail ('+(up?'low':'high')+' excess)',expect:'the single prints show the auction ended at '+pf(ext)+'; price is expected to rotate back toward the day\'s value (POC '+pf(prof.poc)+')',
           checks:['>= 4 ticks of single prints at the day\'s '+(up?'low':'high')+' ('+run+')','tail >= 1.2 ATR long','the next 30-minute period closed back beyond the tail','no candle has traded back into the tail'],
           exit:'stop '+pf(inval)+' (beyond the tail extreme '+pf(ext)+' − 0.25 ATR); '+(tg.length?'targets '+tg.map(pf).join(' → ')+' (POC / value-area edge)':'no target far enough — the plan layer uses risk multiples')+'; stand aside if price trades back into the tail ('+pf(tailEdge)+')',
           tail:run,poc:prof.poc}}));
@@ -4540,6 +4604,18 @@ function directionVerdict(ev,deep,dir){
   return {ok:!bad,rows,txt:bad?'The evidence leans the other way — '+txt:'Direction check — '+txt};
 }
 
+/* TWO-SIDED MARKET (v23).  directionVerdict only refuses a trade when the OTHER side leads.  When BOTH sides carry strong evidence and neither leads clearly (long 78 vs short 69), the market has no clear side:
+   the card shows two near-equal scores and the trader has nothing to act on.  contestCheck refuses such a signal.  A source is contested when both sides score at least CONTEST.floor and the difference is smaller than CONTEST.lead for that source.
+   A setup whose OWN side is weak is not touched here (a reversal entered while the old run still prints is handled by the verdict rows, as before).  The numbers are design choices, not measured on real data: the held-back audit (group "contest") follows
+   every setup this check keeps out, so Performance → held-back shows over time whether the check helps.  Switch: SET.decide ('auto' | 'off'). */
+const CONTEST={floor:55,lead:{eng:8,adv:8,flow:15}};
+function contestCheck(rows){
+  const hit=(rows||[]).filter(r=>r&&fin(r.own)&&fin(r.opp)&&r.own>=CONTEST.floor&&r.opp>=CONTEST.floor&&Math.abs(r.own-r.opp)<(CONTEST.lead[r.k]||CONTEST.lead.flow));
+  if(!hit.length) return {ok:true,rows:[],txt:'',short:''};
+  const list=hit.map(r=>r.name+' '+r.own+' vs '+r.opp).join(' · ');
+  return {ok:false,rows:hit,txt:'Two-sided market — '+list+': both sides have strong evidence and neither leads clearly, so there is no clear side to take',short:list};
+}
+
 /* the last FINISHED candle against the trade?  bars/L as given to gateSignal (a flat "current price" pseudo-candle may be the last element) */
 function candleQuality(bars,L,dir){
   let k=L; const b0=bars[L]; if(b0&&!(b0.v>0)&&b0.h===b0.l&&L>0) k=L-1;
@@ -4594,7 +4670,7 @@ function thesisStep(s,bar){
   else if(adv>=.6*risk){ st='WEAK'; txt='a candle closed at '+pf(bar.c)+', '+Math.round(adv/risk*100)+'% of the way to the stop and no target reached'; }
   if(rank[st]<=rank[cur]) return null; s.thesis={state:st,txt,t:bar.t,px:bar.c}; return s.thesis;
 }
-if(typeof module!=='undefined') module.exports={isReversalSetup,gateWaiver,directionVerdict,candleQuality,precisionOk,enginePaused,thesisStep,VERDICT_MARGIN,PAUSE_MIN,PAUSE_BELOW};
+if(typeof module!=='undefined') module.exports={isReversalSetup,gateWaiver,directionVerdict,contestCheck,CONTEST,candleQuality,precisionOk,enginePaused,thesisStep,VERDICT_MARGIN,PAUSE_MIN,PAUSE_BELOW};
 
 /* ===== src/engine/mi_deep.js ===== */
 /* ================================================================
@@ -7018,6 +7094,107 @@ function scnReadTxt(r){ const f=x=>Math.round(x*100)+'%', top=Object.keys(r.bySy
   return 'similar to '+r.n+' remembered cases ('+top+') — a trade '+(r.with?'WITH the break':'AGAINST the break')+' reached target 1 before the stop in '+f(r.rawRate)+' of them (shrunk estimate '+f(r.p)+', lower bound '+f(r.lo)+'), average '+(r.evn>=0?'+':'')+r.evn.toFixed(2)+' ATR per trade after costs'; }
 if(typeof module!=='undefined') module.exports={SCN,scnPivots,scnFit,scnU,scnL,scnRangeW,scnRange,scnEventsAt,scnVec,scnBank,scnAdd,scnKey,scnReadings,scnLive,scnLook,scnSimilar,scnStats,scnRangeVec,scnDm,SCN_RANGE_DIMS,scnName,scnTxt,scnReadTxt};
 
+/* ===== src/engine/mi_amd.js ===== */
+/* ================================================================
+   AMD — the three phases of a manipulated move: ACCUMULATION → MANIPULATION → DISTRIBUTION  (pure — no DOM, no network; any timeframe, any market)
+   Accumulation   a range is built: price compresses between two edges that each held at least twice, volume dries up, the range is not drifting.
+   Manipulation   one edge is raided (a wick beyond it that closes back inside, or is reclaimed within three candles) — the stops behind it are taken, no new trend starts.
+   Distribution   the move the raid was meant to fund: a displacement candle in the OPPOSITE direction closes through the middle of the range (a large body, or beyond the far edge), ideally with volume,
+                  a break of structure and a gap behind it.  Up-raid → distribution DOWN; down-raid → distribution UP.
+   amdScan(F,i) reads only candles up to i (no look-ahead) and returns the newest, best-scored story, or null:
+     {phase:'ACCUMULATION'|'MANIPULATION'|'DISTRIBUTION', dir (the direction of the distribution; 0 while accumulating), q (0-100: points earned / points possible for the phases reached), age (candles since the phase began),
+      parts:[{k,pts,max,txt}], range:{hi,lo,L,W}, manip:{i,side,ext,depth}, dist:{i,disp,edge}, inval, tgt, next}
+   Scores are rule points (listed in `parts` so every number can be checked), NOT probabilities; whether a higher q wins more is measured in the held-back audit (group 'amd') and the Performance tab.
+   amdVerdict(amd,dir) is how a signal is judged against it: 'against' when a fresh, strong distribution points the other way.  Switch: SET.amd ('auto' | 'off').
+   ================================================================ */
+const AMD={wins:[48,36,28,22,16,12],look:16,distMax:12,accMin:72,againstQ:70,againstAge:4,withQ:60,maxComp:.75,maxDrift:.45,wickMin:.4,minQ:{MANIPULATION:68,DISTRIBUTION:68},minDisp:.8};
+/* The strictness numbers (squeeze ≤ 75 %, drift ≤ 45 %, raid wick ≥ 40 %, quality ≥ 68 / 72) were chosen so that PURE RANDOM WALKS (6 × 2,500 synthetic candles) report a story on only about 2 % of candles for
+   accumulation, 0.7 % for manipulation and 0.07 % for distribution, while planted stories are still found (about half of the varied planted ones; precision over recall).  They are NOT measured on real markets. */
+function amdRange(F,e,Lb){
+  const s=e-Lb+1; if(s<14) return null; const a0=F.atr[e]; if(!(a0>0)) return null;
+  let hi=-Infinity,lo=Infinity; for(let j=s;j<=e;j++){ if(F.H[j]>hi) hi=F.H[j]; if(F.L[j]<lo) lo=F.L[j]; }
+  const W=(hi-lo)/a0; if(!(W>=.9&&W<=5)) return null;
+  let th=0,tl=0,rvS=0,trA=0,trB=0,nA=0,nB=0; for(let j=s;j<=e;j++){ if(F.H[j]>=hi-.25*a0) th++; if(F.L[j]<=lo+.25*a0) tl++; rvS+=F.rv[j]>0?F.rv[j]:1; }
+  if(th<2||tl<2) return null;
+  const tr=j=>Math.max(F.H[j]-F.L[j],Math.abs(F.H[j]-F.C[j-1]),Math.abs(F.L[j]-F.C[j-1]));
+  for(let j=Math.max(s,e-9);j<=e;j++){ trA+=tr(j); nA++; } for(let j=Math.max(1,s-20);j<s;j++){ trB+=tr(j); nB++; }
+  const comp=nB>=8&&trB>0?(trA/nA)/(trB/nB):1, drift=Math.abs(F.C[e]-F.C[s])/(hi-lo), rvM=rvS/Lb;
+  if(comp>AMD.maxComp||drift>AMD.maxDrift) return null;                      /* an accumulation is a squeeze that goes nowhere: a range that is not compressing, or is drifting, is not one */
+  return {s,e,L:Lb,hi,lo,mid:(hi+lo)/2,W,th,tl,comp,drift,rvM,a0};
+}
+function amdAccPts(R){
+  const P=[], add=(k,pts,max,txt)=>P.push({k,pts,max,txt});
+  add('tight',R.W<=2.5?8:R.W<=3.5?5:2,8,'range '+R.W.toFixed(1)+' ATR wide');
+  add('edges',Math.min(R.th,R.tl)>=3?6:4,6,R.th+' touches of the high, '+R.tl+' of the low');
+  add('squeeze',R.comp<=.8?6:R.comp<=1?3:0,6,'candle size '+Math.round(R.comp*100)+'% of before the range');
+  add('quiet',R.rvM<=.9?4:R.rvM<=1.1?2:0,4,'volume '+R.rvM.toFixed(2)+'× its average');
+  add('time',R.L>=22?4:R.L>=16?2:1,4,R.L+' candles');
+  add('flat',R.drift<=.35?6:R.drift<=.6?3:0,6,'net drift '+Math.round(R.drift*100)+'% of the range');
+  return P;
+}
+const amdSum=(P,k)=>P.reduce((s,x)=>s+x[k],0);
+function amdScan(F,i){
+  if(!F||!F.atr||!F.rv||i<40||i>=F.n) return null; const a=F.atr[i]; if(!(a>0)) return null;
+  let best=null;
+  const better=(c)=>{ if(!best) return true; const rk=x=>x.phase==='DISTRIBUTION'?2:1; return rk(c)>rk(best)||(rk(c)===rk(best)&&(c.q>best.q||(c.q===best.q&&c.age<best.age))); };
+  for(let j=i;j>=Math.max(AMD.wins[AMD.wins.length-1]+20,i-AMD.look);j--){
+    const e=j-1;
+    for(const Lb of AMD.wins){
+      if(e-Lb<20) continue; const R=amdRange(F,e,Lb); if(!R) continue; const a0=R.a0;
+      for(const side of [1,-1]){                                                    /* 1: the HIGH was raided (distribution down); -1: the LOW was raided (distribution up) */
+        const ext=side>0?F.H[j]:F.L[j], edge=side>0?R.hi:R.lo, depth=side>0?(ext-edge)/a0:(edge-ext)/a0;
+        if(!(depth>=.05&&depth<=2)) continue;
+        let back=-1; for(let x=j;x<=Math.min(i,j+3);x++){ if(side>0?F.C[x]<=R.hi+.05*a0:F.C[x]>=R.lo-.05*a0){ back=x-j; break; } }
+        if(back<0) continue;                                                        /* never closed back inside within three candles: a break, not a raid */
+        let dead=false; for(let x=j;x<=i;x++) if(side>0?F.C[x]>ext+.1*a0:F.C[x]<ext-.1*a0){ dead=true; break; } if(dead) continue;
+        const dir=-side, rng=F.H[j]-F.L[j], wick=rng>0?(side>0?F.H[j]-Math.max(F.O[j],F.C[j]):Math.min(F.O[j],F.C[j])-F.L[j])/rng:0, rvj=F.rv[j]>0?F.rv[j]:1;
+        if(wick<AMD.wickMin) continue;
+        const acc=amdAccPts(R), mp=[], addm=(k,pts,max,txt)=>mp.push({k,pts,max,txt});
+        addm('depth',depth<=.8?8:depth<=1.5?5:2,8,'raid '+depth.toFixed(2)+' ATR beyond the '+(side>0?'high':'low'));
+        addm('reclaim',back===0?8:5,8,back===0?'closed back inside on the same candle':'back inside after '+back+' candle'+(back===1?'':'s'));
+        addm('wick',wick>=.5?6:wick>=.35?3:0,6,'rejection wick '+Math.round(wick*100)+'% of the candle');
+        addm('volume',rvj>=1.5?5:rvj>=1.1?3:0,5,'raid candle volume '+rvj.toFixed(1)+'×');
+        addm('pool',(side>0?R.th:R.tl)>=3?3:0,3,(side>0?R.th:R.tl)>=3?'a pool of '+(side>0?R.th:R.tl)+' equal '+(side>0?'highs':'lows')+' was taken':'a single edge was taken');
+        /* distribution: the first displacement candle through the middle, after the raid */
+        let dist=null; for(let x=j;x<=i&&!dist;x++){ const body=Math.abs(F.C[x]-F.O[x])/a0, al=dir>0?F.C[x]>F.O[x]:F.C[x]<F.O[x], beyondMid=dir>0?F.C[x]>R.mid+.2*a0:F.C[x]<R.mid-.2*a0, beyondEdge=dir>0?F.C[x]>R.hi:F.C[x]<R.lo;
+          if(al&&beyondMid&&(body>=AMD.minDisp||beyondEdge)) dist={i:x,disp:body,edge:beyondEdge}; }
+        let pts=acc.concat(mp), phase='MANIPULATION', age=i-j, dp=null;
+        if(dist){ dp=[]; const addd=(k,pts2,max,txt)=>dp.push({k,pts:pts2,max,txt}), x=dist.i, rvx=F.rv[x]>0?F.rv[x]:1;
+          addd('displacement',dist.disp>=1.5?10:dist.disp>=1?8:5,10,'displacement candle '+dist.disp.toFixed(1)+' ATR');
+          addd('through',dist.edge?8:4,8,dist.edge?'closed beyond the far edge':'closed through the middle of the range');
+          addd('volume',rvx>=1.5?6:rvx>=1.1?3:0,6,'distribution volume '+rvx.toFixed(1)+'×');
+          let st=false; if(F.structAt) for(let y=Math.max(0,x-2);y<=Math.min(i,x+1)&&!st;y++){ const ar=F.structAt[y]; if(ar) for(const ev of ar) if(ev.dir===dir&&(ev.kind==='CHoCH'||ev.kind==='BOS')){ st=true; break; } }
+          addd('structure',st?6:0,6,st?'a break of structure confirms it':'no break of structure yet');
+          const gap=x+1<=i&&x>=1&&(dir>0?F.L[x+1]>F.H[x-1]:F.H[x+1]<F.L[x-1]); addd('gap',gap?6:0,6,gap?'a fair-value gap was left behind':'no gap');
+          let back2=false; for(let y=x+1;y<=i;y++) if(dir>0?F.C[y]<R.mid-.2*a0:F.C[y]>R.mid+.2*a0){ back2=true; break; } if(back2) continue;     /* price fell back through the middle: the distribution failed */
+          pts=pts.concat(dp); phase='DISTRIBUTION'; age=i-x; if(age>AMD.distMax) continue; }
+        else if(age>10) continue;
+        const got=amdSum(pts,'pts'), max=amdSum(pts,'max'), q=Math.round(100*got/max); if(q<AMD.minQ[phase]) continue;
+        const inval=dir>0?ext-.12*a0:ext+.12*a0, far=dir>0?R.hi:R.lo;
+        const c={phase,dir,q,age,parts:pts,range:{hi:R.hi,lo:R.lo,L:R.L,W:+R.W.toFixed(2)},manip:{i:j,side:side>0?'high':'low',ext,depth:+depth.toFixed(2)},dist:dist?{i:dist.i,disp:+dist.disp.toFixed(2),edge:dist.edge}:null,inval,tgt:[far],
+          next:phase==='DISTRIBUTION'?'the move is under way '+(dir>0?'up':'down')+' — a retrace into the displacement candle ('+amdPf(dir>0?F.O[dist.i]:F.C[dist.i])+' – '+amdPf(dir>0?F.C[dist.i]:F.O[dist.i])+') is the entry; wrong below/above '+amdPf(inval)+'; first target '+amdPf(far):'the '+(side>0?'high':'low')+' '+amdPf(edge)+' was raided and rejected — wait for a displacement candle '+(dir>0?'up':'down')+' through '+amdPf(R.mid)+'; no signal until it prints'};
+        if(better(c)) best=c;
+      }
+    }
+  }
+  if(best) return best;
+  /* no raid: is a range being built right now? */
+  let acc=null; for(const Lb of AMD.wins){ if(i-Lb<20) continue; const R=amdRange(F,i,Lb); if(!R) continue; if(!(F.C[i]<=R.hi&&F.C[i]>=R.lo)) continue; const P=amdAccPts(R), q=Math.round(100*amdSum(P,'pts')/amdSum(P,'max')); if(q>=AMD.accMin&&(!acc||q>acc.q)) acc={phase:'ACCUMULATION',dir:0,q,age:0,parts:P,range:{hi:R.hi,lo:R.lo,L:R.L,W:+R.W.toFixed(2)},manip:null,dist:null,inval:null,tgt:[],
+    next:'range '+amdPf(R.lo)+' – '+amdPf(R.hi)+': wait for a raid of the high or the low that closes back inside — the side of the move is not known until then'}; }
+  return acc;
+}
+const amdPf=x=>typeof pf==='function'?pf(x):String(+Number(x).toPrecision(6));
+/* how a signal in direction dir stands against the AMD read of its timeframe: {state:'with'|'against'|'none', txt} */
+function amdVerdict(amd,dir){
+  if(!amd||amd.phase!=='DISTRIBUTION') return {state:'none',txt:''};
+  if(amd.dir===-dir&&amd.q>=AMD.againstQ&&amd.age<=AMD.againstAge) return {state:'against',txt:'a fresh AMD distribution '+(amd.dir>0?'UP':'DOWN')+' (quality '+amd.q+', '+amd.age+' candle'+(amd.age===1?'':'s')+' ago) runs the other way'};
+  if(amd.dir===dir&&amd.q>=AMD.withQ) return {state:'with',txt:'AMD distribution '+(amd.dir>0?'up':'down')+' (quality '+amd.q+') after a raid of the '+amd.manip.side};
+  return {state:'none',txt:''};
+}
+/* the compact form kept on the coin / the signal (plain data) */
+function amdCompact(a,at){ return a?{phase:a.phase,dir:a.dir,q:a.q,age:a.age,range:a.range,manip:a.manip,dist:a.dist,inval:a.inval,tgt:a.tgt,next:a.next,parts:a.parts.map(p=>p.txt+' ('+p.pts+'/'+p.max+')'),at:at||0}:null; }
+if(typeof module!=='undefined') module.exports={AMD,amdScan,amdVerdict,amdCompact,amdRange};
+
 /* ===== src/backend/mi_track.js ===== */
 /* ================================================================
    SIGNAL REGISTRY · OUTCOME SIMULATION · CALIBRATION · PERFORMANCE (pure, no DOM)
@@ -7301,7 +7478,9 @@ const AUDIT_GROUPS={
   cost:'Stop too close — costs eat the risk',
   raid:'Raid first — unraided liquidity inside the stop range',
   guard:'Accuracy guard — held back after a string of stop-losses',
-  edge:'Measured edge — raids fail on this market right now'
+  edge:'Measured edge — raids fail on this market right now',
+  contest:'Two-sided market — both sides strong, no clear lead',
+  amd:'Against a fresh AMD distribution (accumulation → manipulation → distribution)'
 };
 /* sig: a signal-shaped object with a plan, or a function that builds one (called only when the shadow will really be recorded) */
 function auditAdd(sig,rec,dir,tf,grp,why){
@@ -7378,6 +7557,35 @@ function guardState(trades,nowS,o){
 /* does the guard hold back a signal of class `cls` at state `gs`?  level 2: everything; level 1: class B */
 function guardBlocks(gs,cls){ return !!gs&&gs.level>=1&&(gs.level>=2||cls==='B'); }
 if(typeof module!=='undefined') module.exports={GUARD,guardState,guardBlocks};
+
+/* ===== src/backend/mi_health.js ===== */
+/* ================================================================
+   SCAN HEALTH (pure — no DOM, no network)
+   One plain-language verdict on whether the scanner is alive, built from numbers the app already measures.  It never guesses: every state names the number it stands on.
+     off · start · nomarkets · blocked · nolive · stalled · quiet · ok
+   `heal` is true only for 'stalled' (prices arrive, markets are loaded, but not one candle was judged for several minutes): the runtime then restarts the scan queue (runtime.js scanWatch).
+   o: {runOn, hidden, up (seconds since the page opened), markets, hydrated, stale, wsOk, lastMsgAgo (s, null = never), scans1, scans5, scans15 (candles judged in the last 1 / 5 / 15 minutes), lastScanAgo (s, null = none yet),
+       queue, blockF (seconds Binance futures requests are paused, 0 = none), blockS, restReq, restErr, fresh (markets whose higher-timeframe candles were downloaded in the last 30 minutes), tfs (timeframes on), issued15}
+   ================================================================ */
+const HEALTH={startS:150,stallS:360,minHyd:10,noLiveS:90};
+function healthEval(o){
+  o=o||{}; const m=o.markets||0, h=o.hydrated||0, mins=s=>Math.max(1,Math.round(s/60)), line=[];
+  const R=(state,level,txt,heal)=>({state,level,txt,heal:!!heal,line});
+  line.push(m+' markets, '+h+' with history'+(o.stale?', '+o.stale+' without fresh prices':''));
+  line.push('live prices: '+(o.wsOk?'connected':'NOT connected')+(o.lastMsgAgo==null?', nothing received yet':', last message '+Math.round(o.lastMsgAgo)+' s ago'));
+  line.push('candles judged: '+(o.scans1||0)+' in the last minute · '+(o.scans5||0)+' in 5 · '+(o.scans15||0)+' in 15'+(o.lastScanAgo==null?' · none yet':' · the last one '+Math.round(o.lastScanAgo)+' s ago'));
+  line.push('waiting in the queue: '+(o.queue||0)+' · higher-timeframe candles fresh for '+(o.fresh||0)+' of '+m+' markets');
+  line.push('exchange requests: '+(o.restReq||0)+' ('+(o.restErr||0)+' failed)'+(o.blockF>0?' · Binance futures paused for '+mins(o.blockF)+' min':'')+(o.blockS>0?' · Binance spot paused for '+mins(o.blockS)+' min':''));
+  if(o.runOn===false) return R('off','warn','The scanner is switched OFF (the button at the top). Nothing is scanned for signals until you switch it on.');
+  if(!m) return R('nomarkets','bad','No markets are loaded. The exchange cannot be reached from this connection — check the internet, or try a different network / VPN.');
+  if(o.up<HEALTH.startS||h<Math.min(HEALTH.minHyd,m)) return R('start','info','Starting: '+h+' of '+m+' markets have their history loaded. The first candles are still being judged.');
+  if(o.blockF>0) return R('blocked','bad','Binance futures has limited this connection and requests are paused for about '+mins(o.blockF)+' more min. 3m / 5m scanning from live prices continues; 15m and higher need the paused downloads.');
+  if(!o.wsOk||o.lastMsgAgo==null||o.lastMsgAgo>HEALTH.noLiveS) return R('nolive','bad','Live prices are not arriving ('+(o.lastMsgAgo==null?'nothing received':'last message '+Math.round(o.lastMsgAgo)+' s ago')+'). The app reconnects by itself; if this stays, the connection to the exchange is blocked or very slow.');
+  if(!o.hidden&&o.up>=HEALTH.stallS&&!(o.scans5>0)&&!o.queue) return R('stalled','bad','Scanning stopped: prices are arriving and '+h+' markets are loaded, but no candle was judged in the last '+Math.max(5,mins(o.lastScanAgo==null?o.up:o.lastScanAgo))+' min. The scan queue is being restarted.',true);
+  if(!(o.scans15>0)) return R('quiet','warn','Prices are arriving but only '+(o.scans5||0)+' candles were judged in the last 5 minutes — scanning is slow. Waiting in the queue: '+(o.queue||0)+'.');
+  return R('ok','ok','Scanning is working: '+(o.scans5||0)+' candles judged in the last 5 minutes across '+h+' markets'+(o.issued15?', '+o.issued15+' signal'+(o.issued15===1?'':'s')+' in the last 15 minutes':'')+'. No signal means no setup passed every check — see the line below for where setups stopped.');
+}
+if(typeof module!=='undefined') module.exports={HEALTH,healthEval};
 
 /* ===== src/backend/lifecycle.js ===== */
 /* Signal lifecycle.
@@ -7533,21 +7741,26 @@ const MK={
 };
 const nowMs=()=>Date.now()+MK.offset, nowSec=()=>Math.floor(nowMs()/1000);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* gives the screen back for one moment.  setTimeout(0) waits at least 4 ms once it is nested, so a long job that yields often loses time; a message to ourselves does not wait.  Falls back to setTimeout where there is no MessageChannel (tests). */
+const yieldNow=(()=>{ try{ if(typeof window!=='undefined'&&typeof MessageChannel!=='undefined'){ const mc=new MessageChannel(); let q=[]; mc.port1.onmessage=()=>{ const f=q; q=[]; f.forEach(r=>r()); }; return ()=>new Promise(r=>{ q.push(r); mc.port2.postMessage(0); }); } }catch(e){} return ()=>new Promise(r=>setTimeout(r,0)); })();
+/* run step(n) until it returns true, but never keep the page for more than ~ms milliseconds at a stretch: the scanner, the animations and the touches all run on the same thread as the learning */
+async function sliceRun(step,n,ms){ let t=(typeof performance!=='undefined'?performance.now():Date.now()); const lim=ms||10; for(;;){ if(step(n)) return; const now=(typeof performance!=='undefined'?performance.now():Date.now()); if(now-t>=lim){ await yieldNow(); t=(typeof performance!=='undefined'?performance.now():Date.now()); } } }
 function mlog(msg,type){ MK.log.unshift({t:Date.now(),msg,type:type||''}); if(MK.log.length>120) MK.log.pop(); if(MK.onStatus) MK.onStatus(); }
 
 /* ---------------- request budget + resilient GET ---------------- */
 const BUCKET={F:{tokens:NET.budget.F,at:Date.now(),block:0},S:{tokens:NET.budget.S,at:Date.now(),block:0},B:{tokens:NET.budget.B,at:Date.now(),block:0},X:{tokens:600,at:Date.now(),block:0}};
-async function take(host,w){
-  const b=BUCKET[host]||BUCKET.X, cap=NET.budget[host]||600;
+/* low = a background job (the history study): it may only take what is above half of the budget, so the scanner always keeps half of every minute for its own downloads; and it gives up at once while the exchange has limited this connection */
+async function take(host,w,low){
+  const b=BUCKET[host]||BUCKET.X, cap=NET.budget[host]||600, need=w+(low?cap*.5:0);
   for(;;){
     const t=Date.now(); b.tokens=Math.min(cap,b.tokens+(t-b.at)*cap/60000); b.at=t;
-    if(t<b.block){ await sleep(Math.min(b.block-t,2000)); continue; }
-    if(b.tokens>=w){ b.tokens-=w; return; }
-    await sleep(Math.max(50,(w-b.tokens)*60000/cap));
+    if(t<b.block){ if(low&&b.block-t>20000) throw new Error('HTTP 429 (the exchange has limited this connection)'); await sleep(Math.min(b.block-t,2000)); continue; }
+    if(b.tokens>=need){ b.tokens-=w; return; }
+    await sleep(Math.max(50,(need-b.tokens)*60000/cap));
   }
 }
-async function jget(url,host,w,tries){
-  tries=tries==null?2:tries; await take(host,w||1);
+async function jget(url,host,w,tries,low){
+  tries=tries==null?2:tries; await take(host,w||1,low);
   const ac=new AbortController(), tm=setTimeout(()=>ac.abort(),12000); MK.cnt.req++;
   try{
     const r=await fetch(url,{signal:ac.signal,cache:'no-store'});
@@ -7558,7 +7771,7 @@ async function jget(url,host,w,tries){
     return await r.json();
   }catch(e){
     MK.cnt.err++;
-    if(tries>0&&!/HTTP 4(18|29|03)/.test(e.message)){ await sleep(600+Math.random()*600); return jget(url,host,w,tries-1); }
+    if(tries>0&&!/HTTP 4(18|29|03)/.test(e.message)){ await sleep(600+Math.random()*600); return jget(url,host,w,tries-1,low); }
     /* the spot data host can be blocked by some ISPs: fall back to the other official host */
     if(host==='S'&&!/HTTP 4(18|29)/.test(e.message)){ const cur=NET.hostsS.find(h=>url.indexOf(h)===0), alt=NET.hostsS.find(h=>h!==cur);
       if(cur&&alt&&!jget.fb){ jget.fb=true; try{ const r=await jget(alt+url.slice(cur.length),host,w,0); NET.spot=alt; NET.hostsS=[alt,cur]; mlog('Spot REST switched to '+alt,'warn'); return r; }catch(e2){} finally{ jget.fb=false; } } }
@@ -7966,7 +8179,7 @@ async function netStart(){
    Loaded after mi_net.js (it uses MK, NET, jget, fetchBars …) in the same scope as the other engine modules.
    ================================================================ */
 /* acct = account size used for position sizing and as the paper-account start; maxHeat / ddBreaker are ADVISORY thresholds (they warn, they never silently block) */
-const SET={guard:'auto',edge:'auto',play:'auto',mem:'auto',scn:'auto',source:'all',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
+const SET={guard:'auto',edge:'auto',play:'auto',mem:'auto',scn:'auto',lguard:'auto',decide:'auto',amd:'auto',motion:'full',dock:'auto',source:'all',preset:'BALANCED',alertStage:3,sound:true,notify:false,vibrate:true,popMode:'normal',popMs:7000,sens:2,riskPct:1,acct:10000,btSyms:20,btDays:2,htfBlock:true,precision:true,maxHeat:5,ddBreaker:10,tfs:['1m','3m','5m','15m','30m','1h','4h'],tfTop:200,minQ:0,tf1Top:30,gainMore:40,gainFirst:true,flow:'all',alertB:false,tfsV:5,m1Mode:'elite',tfRot:25,audit:true,storyMin:0,structure:'first',shield:'guard',hunt:'wait',huntV:2,maxCostR:.35,scalp:'balanced',spotOn:true,spotN:5,spotExtra:[]};
 applyScalp(SET.scalp);
 const REG=new Registry({cap:1200});
 const BT={trades:[],alerts:[],at:0,info:null};
@@ -8033,6 +8246,10 @@ function engineRadar(maxN){
       });
     });
   });
+  /* AMD rows: a market in one of the three phases is listed with what it is waiting for (information only — never a signal by itself) */
+  if(SET.amd!=='off') MK.syms.forEach(rec=>{ if(rec.stale||!rec.amd) return; TFSIG.ids.forEach(id=>{ if(SET.tfs&&SET.tfs.indexOf(id)<0) return; const am=rec.amd[id]; if(!am||now-am.at>tfShowFor(id)) return;
+    if(am.phase!=='ACCUMULATION'&&REG.sigs.some(s=>s.sym===rec.sym&&s.dir===am.dir&&s.src==='live'&&s.trade&&s.trade.state!=='CLOSED'&&(s.tf||'1m')===id)) return;
+    out.push({tier:rec.tier||3,gainRank:rec.gainRank||0,volRank:rec.volRank||0,chg24:rec.chg24,prio:prioTag(rec,am.dir||1),tf:id,sym:rec.sym,dir:am.dir,id:'AMD',name:'AMD three phases',setup:'AMD · '+({ACCUMULATION:'accumulation (range being built)',MANIPULATION:'manipulation (raid done)',DISTRIBUTION:'distribution (move under way)'})[am.phase],strength:am.q/100,n:1,age:am.age,inval:am.inval,status:am.phase==='DISTRIBUTION'?'DETECTED':'DEVELOPING',stage:am.phase,meth:'Accumulation → Manipulation → Distribution',model:'AMD',entry:null,tgt:am.tgt&&am.tgt.length?am.tgt:null,exit:null,fit:null,amd:true,wait:[am.next],ev:am.parts.slice(0,3).join(' · ')}); }); });
   const rk=x=>x.status==='READY'?0:x.status==='DEVELOPING'?1:2; out.sort((a,b)=>rk(a)-rk(b)||(a.tier-b.tier)||(a.tier===1&&b.tier===1?a.gainRank-b.gainRank:0)||b.strength-a.strength); return out.slice(0,maxN||40);
 }
 /* markets without taker-buy data (Bybit) are judged by the engine-led rules only: that is the one rule-set that does not need order flow */
@@ -8066,6 +8283,22 @@ function evalRec(rec){
 const TFL={busy:0,since:0,duty:0,scale:1};
 function tfLoadStep(){ const now=perfNow(); if(!TFL.since){ TFL.since=now; return; } const dt=now-TFL.since; if(dt<30000) return; TFL.duty=TFL.busy/dt; TFL.busy=0; TFL.since=now; if(TFL.duty>.5) TFL.scale=Math.max(.3,TFL.scale*.8); else if(TFL.duty<.2&&TFL.scale<1) TFL.scale=Math.min(1,TFL.scale*1.15); }
 const TFQ=new Map(); let tfKick=false;
+/* SCAN HEALTH (mi_health.js): candles judged per minute, the verdict, and the watchdog that restarts a scan queue that has stopped */
+const SCANH={b:new Map(),last:0,heals:0,healAt:0,lastHeal:'',busyAt:0,v:null};
+function scanMark(){ const m=Math.floor(Date.now()/60000); SCANH.b.set(m,(SCANH.b.get(m)||0)+1); SCANH.last=Date.now(); if(SCANH.b.size>40){ const lo=m-30; SCANH.b.forEach((v,k)=>{ if(k<lo) SCANH.b.delete(k); }); } }
+function scanSince(min){ const m0=Math.floor((Date.now()-min*60000)/60000); let n=0; SCANH.b.forEach((v,k)=>{ if(k>m0) n+=v; }); return n; }
+function healthObs(){
+  const now=Date.now(), nowS=nowSec(), recs=[...MK.syms.values()], blk=h=>Math.max(0,((BUCKET[h]&&BUCKET[h].block)||0)-now)/1000;
+  return {runOn:RUN.on,hidden:typeof document!=='undefined'&&!!document.hidden,up:perfNow()/1000,markets:recs.length,hydrated:recs.filter(r=>r.hist).length,stale:recs.filter(r=>r.stale).length,wsOk:!!MK.wsOK,lastMsgAgo:MK.lastMsg?(now-MK.lastMsg)/1000:null,
+    scans1:scanSince(1),scans5:scanSince(5),scans15:scanSince(15),lastScanAgo:SCANH.last?(now-SCANH.last)/1000:null,queue:TFQ.size,blockF:blk('F'),blockS:blk('S'),restReq:MK.cnt.req,restErr:MK.cnt.err,
+    fresh:recs.filter(r=>r.htfRaw&&Object.values(r.htfRaw).some(x=>x&&now-x.at<1800000)).length,issued15:REG.sigs.filter(x=>x.src==='live'&&nowS-(x.t||0)<900).length};
+}
+function scanHeal(why){ TFQ.clear(); tfKick=false; let n=0; MK.syms.forEach(rec=>{ if(rec.stale||!rec.tfIn) return; rec.tfT=undefined; (SET.tfs||[]).forEach(id=>enqTf(rec,id)); n++; }); SCANH.lastHeal=new Date().toLocaleTimeString()+' — '+why; mlog('Scan watchdog: '+why+' — the scan queue was restarted for '+n+' markets','warn'); return n; }
+function scanWatch(){ try{
+  const v=healthEval(healthObs()); SCANH.v=v;
+  if(v.heal&&Date.now()-SCANH.healAt>300000){ SCANH.healAt=Date.now(); SCANH.heals++; scanHeal('no candle was judged for several minutes although prices are arriving'); }
+  if(typeof tfBusy!=='undefined'){ if(tfBusy&&!SCANH.busyAt) SCANH.busyAt=Date.now(); if(!tfBusy) SCANH.busyAt=0; if(tfBusy&&Date.now()-SCANH.busyAt>180000){ tfBusy=false; SCANH.busyAt=0; SCANH.heals++; mlog('Scan watchdog: the candle download queue had been waiting for more than 3 minutes on one request — released','warn'); } }
+}catch(e){ ERR++; MK.lastErr=e; } }
 function enqTf(rec,id){
   if(!rec||!SET.tfs||SET.tfs.indexOf(id)<0||!rec.tfIn||rec.stale||(id==='1m'&&!rec.tfIn1)) return;
   const k=rec.sym+'|'+id; if(TFQ.has(k)) return; TFQ.set(k,{rec,id}); if(!tfKick){ tfKick=true; setTimeout(pumpTf,0); }
@@ -8095,10 +8328,11 @@ function evalTf(rec,id){
      (up to one candle length): the setup must still be fresh (formed within the last tfMaxAge candles), and the plan is built from the price NOW — so the signals of the last few candles appear at once instead of one candle length later */
   const first=T[id]===undefined;
   if(now-(tC+sec)>(first?Math.max(tfLagMax(id),sec+90):tfLagMax(id))){ DIAG.tfLag++; (rec.tfEv||(rec.tfEv={}))[id]={ok:false,id,reason:'waiting for the latest '+id+' candle'}; return; }
-  T[id]=tC; DIAG.tfScan++;
+  T[id]=tC; DIAG.tfScan++; scanMark();
   const sc=tfScan(id,candles,bars,L,ctxFor(rec)); (rec.tfEv||(rec.tfEv={}))[id]=sc; if(!sc.ok) return; sc.at=now;
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F){ const lr=loneRecord(id,rp.F,rp.t,TFSIG.sec[id]); if(lr){ (rec.lone||(rec.lone={}))[id]=lr; GB.t=0; } } }catch(e){ ERR++; MK.lastErr=e; }   /* the unabsorbed-liquidity map reads the same features: no second pass over the candles */
   try{ const rp=sc.deep&&sc.deep.rep; if(rp&&rp.F&&id!=='1m') edgeObserve(EDGE_ST,rec.sym,id,rp.F,now); }catch(e){ ERR++; MK.lastErr=e; }
+  try{ amdRead(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                       /* AMD (mi_amd.js): accumulation → manipulation → distribution of this timeframe, kept on the coin for the radar and for judging signals */
   try{ playScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }
   try{ scnScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                      /* the scenario memory (mi_scenario.js): the story of the range that just broke / was raided / failed / was retested */
   try{ memScan(rec,id,sc); }catch(e){ ERR++; MK.lastErr=e; }                       /* the pattern memory (mi_memory.js): what followed the most similar past states of this market */                       /* the playbook (mi_play.js): proven setups on the newest finished candle */       /* the edge study (mi_edge.js): what did the market do after the raids / breaks it has already shown?  Read-only. */
@@ -8173,6 +8407,13 @@ function edgeCheck(sc,dir,id,top){
 /* ACCURACY GUARD (mi_guard.js): the engine's own live record decides how strict it is — after a string of stop-losses only class A (level 1), then a pause (level 2).  Cached for 5 seconds. */
 let GUARDC={at:0,gs:null};
 function guardNow(){ if(SET.guard==='off') return {level:0}; const n=nowSec(); if(GUARDC.gs&&n-GUARDC.at<5) return GUARDC.gs; try{ GUARDC={at:n,gs:guardState(REG.trades('live'),n)}; }catch(e){ ERR++; MK.lastErr=e; GUARDC={at:n,gs:{level:0}}; } return GUARDC.gs; }
+/* AMD — the three phases of every scanned market (mi_amd.js).  amdRead keeps the newest story of each timeframe on the coin (rec.amd[id]); amdJudge holds a signal that runs AGAINST a fresh, strong distribution of its own timeframe
+   (group 'amd' in the held-back audit) and adds a note to a signal that goes WITH one.  SET.amd: 'auto' | 'off' */
+function amdRead(rec,id,sc){ if(SET.amd==='off') return; const rp=sc&&sc.deep&&sc.deep.rep; if(!rp||!rp.F) return; const a=amdScan(rp.F,rp.t), box=rec.amd||(rec.amd={}); if(a) box[id]=Object.assign(amdCompact(a,nowSec()),{tfT:sc.t}); else delete box[id]; }
+function amdFor(rec,id){ const a=rec&&rec.amd&&rec.amd[id]; return a&&nowSec()-a.at<=Math.max(600,TFSIG.sec[id]*2)?a:null; }
+function amdJudge(rec,id,dir){ if(SET.amd==='off') return {state:'none',txt:'',amd:null}; try{ const a=amdFor(rec,id); if(!a) return {state:'none',txt:'',amd:null}; const v=amdVerdict(a,dir); return {state:v.state,txt:v.txt,amd:a}; }catch(e){ ERR++; MK.lastErr=e; return {state:'none',txt:'',amd:null}; } }
+/* TWO-SIDED MARKET (mi_verdict.js contestCheck): a signal whose direction check shows strong evidence on BOTH sides with no clear lead is not issued; it is followed in the audit (group 'contest').  SET.decide: 'auto' | 'off' */
+function contestHit(sig){ if(SET.decide==='off'||!sig||!sig.verdict) return null; try{ const c=contestCheck(sig.verdict); return c.ok?null:c; }catch(e){ ERR++; MK.lastErr=e; return null; } }
 function tryConfirmTf(rec,dir,id,sc,again){ const prev=TFCUR; TFCUR={rec,dir}; try{ return tryConfirmTf0(rec,dir,id,sc,again); }finally{ TFCUR=prev; } }
 function tryConfirmTf0(rec,dir,id,sc,again){
   const bars=rec.bars, L=bars.length-1; if(!sc||!sc.ok||!L||!rec.tfT||rec.tfT[id]!==sc.t) return;
@@ -8208,6 +8449,8 @@ function tryConfirmTf0(rec,dir,id,sc,again){
   }
   const sig=makeSignal(rec.sym,Object.assign({},sc.ev,{deep}),dir,g,bars,L,ctx,pk); sig.src='live'; sig.venue=rec.venue; sig.exch=rec.venue==='B'?'BYBIT':'BINANCE'; if(rec.noFlow) sig.noFlow=true; sig.htfTag=hc.align; sig.htf=hc; sig.tfT=sc.t; sig.prio=prioTag(rec,dir);
   if(fa){ sig.adv=advSummary(fa); sig.conv=fa.tier; }
+  { const cx=contestHit(sig); if(cx){ DIAG.contest=(DIAG.contest||0)+1; tfWhy(id,'two-sided market: '+cx.short); held('contest',cx.short,sig); suppress(rec,dir,fake,id+' — '+cx.txt); return; } }
+  { const av=amdJudge(rec,id,dir); if(av.state==='against'){ DIAG.amdHold=(DIAG.amdHold||0)+1; tfWhy(id,'against a fresh AMD distribution'); held('amd',av.txt,sig); suppress(rec,dir,fake,id+' — '+av.txt); return; } if(av.amd){ sig.amd=av.amd; if(av.amd.phase!=='ACCUMULATION'&&av.amd.dir===dir) sig.gates.push({ok:true,hard:false,txt:'AMD '+av.amd.phase.toLowerCase()+' (quality '+av.amd.q+'): '+av.amd.next}); } }
   if(hc.align==='MIXED'||hc.align==='UNKNOWN') sig.gates.push({ok:hc.align==='MIXED',txt:hc.align==='UNKNOWN'?'Higher-timeframe data was not available — the signal is based on the '+id+' engines only':'Higher timeframes: '+hc.txt});
   /* Precision mode: one engine cluster alone is not enough — a second independent confirmation, or a confirmed ICT-family model with the higher timeframes aligned.
      Signal flow 'all' turns that miss into a class-B signal; 'balanced' keeps it as a block (class B then only means a weak institutional read); 'strict' is class A only */
@@ -8359,6 +8602,8 @@ function tryConfirm(rec,dir,again){
   if(P.advTier&&fa&&TIER_RANK[fa.tier]<TIER_RANK[P.advTier]){ DIAG.tierBlock=(DIAG.tierBlock||0)+1; suppress(rec,dir,sc,'conviction is '+tierName(fa.tier)+' once the higher timeframes are included (this preset needs '+tierName(P.advTier)+')'); return; }
   const sig=makeSignal(rec.sym,ev,dir,g,bars,L,ctx,pk); sig.src='live'; sig.venue=rec.venue; sig.exch=rec.venue==='B'?'BYBIT':'BINANCE'; if(rec.noFlow) sig.noFlow=true; sig.htfTag=hc.align; sig.htf=hc; sig.prio=prioTag(rec,dir);
   if(fa){ sig.adv=advSummary(fa); sig.conv=fa.tier; }
+  { const cx=contestHit(sig); if(cx){ DIAG.contest=(DIAG.contest||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','contest',cx.short); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,cx.txt); return; } }
+  { const av=amdJudge(rec,'5m',dir); if(av.state==='against'){ DIAG.amdHold=(DIAG.amdHold||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','amd',av.txt); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,av.txt); return; } if(av.amd){ sig.amd=av.amd; if(av.amd.phase!=='ACCUMULATION'&&av.amd.dir===dir) sig.gates.push({ok:true,hard:false,txt:'AMD '+av.amd.phase.toLowerCase()+' (quality '+av.amd.q+'): '+av.amd.next}); } }
   if(hc.align==='MIXED'||hc.align==='UNKNOWN') sig.gates.push({ok:hc.align==='MIXED',txt:hc.align==='UNKNOWN'?'Higher-timeframe data was not available — the signal is based on the 1m/5m engine only':'Higher timeframes: '+hc.txt});
   try{ sig.mind=buildMind(rec,dir,'1m',deep,null,sig,hc); }catch(e){ ERR++; MK.lastErr=e; }
   { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
@@ -8522,8 +8767,8 @@ async function studyFetch(rec,tf,pages){
   const sec=STUDY.sec[tf], lim=rec.venue==='F'?1500:1000, now=nowSec(); let all=[], endMs=null;
   for(let p=0;p<pages;p++){
     let bars;
-    if(rec.venue==='B'){ const iv={'5m':'5','15m':'15','1h':'60','4h':'240'}[tf]; const res=await jget(NET.bybit+'/v5/market/kline?category=linear&symbol='+rec.sym+'&interval='+iv+'&limit=1000'+(endMs?'&end='+endMs:''),'B',1,2); bars=bybitKlines(res); }
-    else{ const base=rec.venue==='F'?NET.fapi+'/fapi/v1/klines':NET.spot+'/api/v3/klines'; const k=await jget(base+'?symbol='+rec.sym+'&interval='+tf+'&limit='+lim+(endMs?'&endTime='+endMs:''),rec.venue,rec.venue==='F'?10:2,2); bars=k.map(parseKline); }
+    if(rec.venue==='B'){ const iv={'5m':'5','15m':'15','1h':'60','4h':'240'}[tf]; const res=await jget(NET.bybit+'/v5/market/kline?category=linear&symbol='+rec.sym+'&interval='+iv+'&limit=1000'+(endMs?'&end='+endMs:''),'B',1,2,true); bars=bybitKlines(res); }
+    else{ const base=rec.venue==='F'?NET.fapi+'/fapi/v1/klines':NET.spot+'/api/v3/klines'; const k=await jget(base+'?symbol='+rec.sym+'&interval='+tf+'&limit='+lim+(endMs?'&endTime='+endMs:''),rec.venue,rec.venue==='F'?10:2,2,true); bars=k.map(parseKline); }
     bars.sort((a,b)=>a.t-b.t); if(!bars.length) break; if(all.length&&bars[0].t>=all[0].t) break;
     all=bars.concat(all); endMs=bars[0].t*1000-1; if(bars.length<lim*.6) break; await sleep(120);
   }
@@ -8537,13 +8782,13 @@ async function studyRun(prog){
     for(const rec of picks){
       k++; prog('Downloading '+rec.sym+' ('+k+' of '+picks.length+')…'); const F={}, nn={}; let first=Infinity, last=0;
       for(const tf of STUDY.tfs){
-        try{ const bars=await studyFetch(rec,tf,STUDY_PAGES[tf]); if(bars.length>=STUDY.warm+STUDY.win+40){ F[tf]=buildFeatures(toCandles(bars),{tfSec:STUDY.sec[tf]}); nn[tf]=bars.length; first=Math.min(first,bars[0].t); last=Math.max(last,bars[bars.length-1].t); } }
+        try{ const bars=await studyFetch(rec,tf,STUDY_PAGES[tf]); if(bars.length>=STUDY.warm+STUDY.win+40){ F[tf]=buildFeatures(toCandles(bars),{tfSec:STUDY.sec[tf]}); await yieldNow(); nn[tf]=bars.length; first=Math.min(first,bars[0].t); last=Math.max(last,bars[bars.length-1].t); } }
         catch(e){ failed++; mlog('History study: '+rec.sym+' '+tf+' could not be downloaded ('+(e&&e.message)+')','warn'); }
       }
-      prog('Studying '+rec.sym+' ('+k+' of '+picks.length+')…'); await sleep(0);
+      prog('Studying '+rec.sym+' ('+k+' of '+picks.length+')…'); await yieldNow();
       const cost=studyCost(rec.sym,rec.cat), tfs=Object.keys(F); if(!tfs.length){ cov.push({sym:rec.sym,n:{},days:0}); continue; }
       const isBtc=stripMult(String(rec.base||''))==='BTC'&&rec.cat==='crypto'; if(isBtc) tfs.forEach(tf=>{ FB[tf]=F[tf]; });
-      tfs.forEach(tf=>{ studyAdd(A,studyCollect(F[tf],tf,F[STUDY.htf[tf]],cost),rec.sym); try{ memAdd(MB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } try{ scnAdd(SB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Scenario memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } });   /* pooled counters and the per-market counters in one pass */
+      for(const tf of tfs){ studyAdd(A,studyCollect(F[tf],tf,F[STUDY.htf[tf]],cost),rec.sym); await yieldNow(); try{ memAdd(MB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } await yieldNow(); try{ scnAdd(SB,tf,F[tf],isBtc?null:(FB[tf]||null),rec.sym,rec.cat,cost); }catch(e){ mlog('Scenario memory: '+rec.sym+' '+tf+' skipped ('+(e&&e.message)+')','warn'); } await yieldNow(); }   /* pooled counters and the per-market counters in one pass; the screen gets a turn after every timeframe, so a slow phone does not freeze while a market is studied */
       names.push(rec.sym); cov.push({sym:rec.sym,n:nn,days:Math.round((last-first)/86400)});
     }
     if(!A.recs) return {ok:false,error:'Not enough history could be downloaded'+(failed?' ('+failed+' requests failed — the exchange may be refusing or rate-limiting; try again in a minute)':'')+'.'};
@@ -8560,7 +8805,7 @@ const LS_PLAY='orbit17_play1';
 const PLAYC={P:null,learning:false,tried:0,lastTry:0,every:12*3600*1000,retry:20*60*1000,msg:'',seen:0,match:0,issued:0,held:0,conflict:0,stale:0,lastIssue:null};
 try{ const x=JSON.parse(localStorage.getItem(LS_PLAY)||'null'); if(x&&x.rules&&x.at) PLAYC.P=x; }catch(e){}
 function playLearnNow(rep){ const P=playLearn(rep,Date.now()); PLAYC.P=P; try{ localStorage.setItem(LS_PLAY,JSON.stringify(P)); }catch(e){} hook('persist'); return P; }
-function playStatus(){ const st=playState(PLAYC.P,Date.now()), rs=PLAYC.P&&PLAYC.P.rules||[]; return Object.assign({},st,{rules:rs,P:PLAYC.P,mode:SET.play||'auto',learning:PLAYC.learning,msg:PLAYC.msg,seen:PLAYC.seen,match:PLAYC.match,issued:PLAYC.issued,held:PLAYC.held,conflict:PLAYC.conflict,stale:PLAYC.stale,lastIssue:PLAYC.lastIssue,nextIn:PLAYC.P?Math.max(0,PLAYC.every-(Date.now()-PLAYC.P.at)):0}); }
+function playStatus(){ const st=playState(PLAYC.P,Date.now()), rs=PLAYC.P&&PLAYC.P.rules||[]; return Object.assign({},st,{txt:st.txt+guardTxt('PLAY'),paused:!!guardTxt('PLAY'),rules:rs,P:PLAYC.P,mode:SET.play||'auto',learning:PLAYC.learning,msg:PLAYC.msg,seen:PLAYC.seen,match:PLAYC.match,issued:PLAYC.issued,held:PLAYC.held,conflict:PLAYC.conflict,stale:PLAYC.stale,lastIssue:PLAYC.lastIssue,nextIn:PLAYC.P?Math.max(0,PLAYC.every-(Date.now()-PLAYC.P.at)):0}); }
 /* learn now (the Lab button) or when due (the timer) */
 async function playLearnRun(prog){
   if(PLAYC.learning||STUDYC.running) return {ok:false,error:'a study is already running'};
@@ -8611,6 +8856,7 @@ function studyEmit(rec,id,sc,F,dir,slip,M,I){
       invalidation:(dir>0?'a close below ':'a close above ')+pf(pl.sl)+' (the stop this was tested with)'},I.extra);
     const hold=(grp,whyTxt)=>{ C.held++; tfWhy(id,I.lbl+': '+whyTxt); if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,id,grp,whyTxt); }catch(e){ ERR++; MK.lastErr=e; } } };
     if(I.shadow){ C.held++; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,id,I.grp,'shadow: '+I.txt); }catch(e){ ERR++; MK.lastErr=e; } } return; }
+    { const gd=liveGuardCheck(I.eid,I.grp); if(gd.susp){ C.held++; C.paused=(C.paused||0)+1; tfWhy(id,I.lbl+': paused — '+gd.why); if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,id,I.grp,'paused: '+I.txt); }catch(e){ ERR++; MK.lastErr=e; } } return; } }   /* the live kill-switch */
     { const sm=SET.shield||'guard'; let sh=null; if(sm!=='off'){ try{ sh=shieldOf(rec,dir); if(sh){ sig.shield=shieldCompact(sh,dir); if(sm!=='tag') sig.sizeMul=Math.max(.2,Math.round(sh.mul*20)/20); } }catch(e){ ERR++; MK.lastErr=e; sh=null; } }
       const gt=sh?shieldGate(sh,dir,sm):null; if(gt&&gt.hard){ DIAG.shieldBlock=(DIAG.shieldBlock||0)+1; hold('shield',gt.hard); return; } }
     { const mc=SET.maxCostR==null?.35:SET.maxCostR; if(pl.riskPct>0){ const cr=costFor(sig.tier)/pl.riskPct; sig.costR=Math.round(cr*100)/100; if(mc>0&&cr>mc){ hold('cost','the stop is only '+pl.riskPct.toFixed(2)+'% away and a round trip costs about '+costFor(sig.tier).toFixed(2)+'%'); return; } } }
@@ -8629,16 +8875,16 @@ async function idbSet(k,v){ const d=await idbOpen(); return new Promise((res,rej
 async function idbGet(k){ const d=await idbOpen(); return new Promise((res,rej)=>{ const t=d.transaction('kv','readonly'), q=t.objectStore('kv').get(k); q.onsuccess=()=>{ d.close(); res(q.result); }; q.onerror=()=>{ d.close(); rej(q.error); }; }); }
 async function memLoad(){ try{ const r=await idbGet(IDB_KEY); if(r&&r.B&&r.Mv&&r.Mv.at&&!MEMC.B){ MEMC.B=r.B; MEMC.Mv=r.Mv; } }catch(e){} MEMC.loaded=true; }
 memLoad();
-function memStatus(){ const st=memState(MEMC.Mv,Date.now()); return Object.assign({},st,{Mv:MEMC.Mv,mode:SET.mem||'auto',learning:MEMC.learning,msg:MEMC.msg,seen:MEMC.seen,match:MEMC.match,issued:MEMC.issued,held:MEMC.held,stale:MEMC.stale,veto:MEMC.veto,noRef:MEMC.noRef,lastIssue:MEMC.lastIssue,hasBank:!!MEMC.B}); }
+function memStatus(){ const st=memState(MEMC.Mv,Date.now()); return Object.assign({},st,{txt:st.txt+guardTxt('MEM'),paused:!!guardTxt('MEM'),Mv:MEMC.Mv,mode:SET.mem||'auto',learning:MEMC.learning,msg:MEMC.msg,seen:MEMC.seen,match:MEMC.match,issued:MEMC.issued,held:MEMC.held,stale:MEMC.stale,veto:MEMC.veto,noRef:MEMC.noRef,lastIssue:MEMC.lastIssue,hasBank:!!MEMC.B}); }
 /* judge the bank by walk-forward, timeframe by timeframe, in slices so the screen stays smooth; keep the verdict and the bank */
 async function memJudge(B,keys,prog,label){
   memFinal(B); const V={};
   for(const tf of keys){
     prog&&prog(label+': judging the '+tf+' history…'); const W=memWalkNew(B,tf); if(!W){ V[tf]={tf,ok:false,why:'not enough remembered states',gates:[],tried:0,passed:0}; continue; }
-    let g=0; while(!memWalkStep(W,60)){ if(++g%3===0) await sleep(0); } V[tf]=memVerdict(W,B);
+    await sliceRun(m=>memWalkStep(W,m),4,10); V[tf]=memVerdict(W,B);
     if(V[tf].ok){                                                    /* does it also read markets it has never seen?  (every third crypto market is left out of the memory for this test) */
       const gate=V[tf].gates.find(x=>x.prof===V[tf].best&&x.ok), H=memHold(B), WH=H.length>=2?memWalkNew(B,tf,H):null;
-      if(WH){ prog&&prog(label+': testing the '+tf+' reading on markets it has never seen…'); let g2=0; while(!memWalkStep(WH,60)){ if(++g2%3===0) await sleep(0); } V[tf].transfer=memTransferVerdict(WH,gate); } else V[tf].transfer={ok:false,n:0,why:'too few crypto markets to leave some out'};
+      if(WH){ prog&&prog(label+': testing the '+tf+' reading on markets it has never seen…'); await sliceRun(m=>memWalkStep(WH,m),4,10); V[tf].transfer=memTransferVerdict(WH,gate); } else V[tf].transfer={ok:false,n:0,why:'too few crypto markets to leave some out'};
     }
   }
   return memPack(V,B,Date.now());
@@ -8666,6 +8912,31 @@ function memScan(rec,id,sc){
     meta:{prof:R.prof,theta:R.theta,n:R.n,covered},gates:['Pattern memory: '+ev8,evC].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.mem==='shadow',
     extra:{memRead:{p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,bySym:R.bySym,near:R.near.slice(0,6)}},last:x=>{ MEMC.lastIssue=x; }});
 }
+/* ---------------- LIVE KILL-SWITCH ----------------
+   A learned engine is judged by its own live signals as well as by history.  When the last closed live signals of the Playbook / Pattern memory / Range scenarios are clearly doing worse than chance — target 1 reached far less often than a coin-flip
+   with the same stop and target would (z ≤ −1.28 over ≥ 20 signals), or ≥ 30 signals that lost money with no sign of skill — that engine PAUSES: its readings keep being followed in the audit as shadow trades, nothing is issued, and it resumes
+   only when that followed record (≥ 15 closed) stops losing.  Signals closed before a resume are not counted again.  Kept on the device.  SET.lguard: 'auto' | 'off'. */
+const LIVEG={win:40,minN:20,minLoss:30,zStop:-1.28,minShadow:15,key:'orbit_liveg',st:{}};
+try{ LIVEG.st=JSON.parse(localStorage.getItem(LIVEG.key)||'{}')||{}; }catch(e){ LIVEG.st={}; }
+function liveGuardSave(){ try{ localStorage.setItem(LIVEG.key,JSON.stringify(LIVEG.st)); }catch(e){} }
+function liveGuardCheck(eid,grp){
+  if(SET.lguard==='off') return {susp:false,off:true};
+  const st=LIVEG.st[eid]||(LIVEG.st[eid]={susp:false,from:0}), now=Date.now();
+  if(st.susp){
+    const sh=perf(AUDIT.done.filter(d=>d.grp===grp&&(d.tSig||0)>=st.at/1000));
+    if(sh.n>=LIVEG.minShadow&&sh.avgR>=0){ st.susp=false; st.from=now/1000; st.why=''; liveGuardSave(); mlog(eid+' resumed: the setups it kept following in the audit stopped losing ('+sh.n+' closed, '+(sh.avgR>=0?'+':'')+sh.avgR.toFixed(2)+'R average)','ok'); return {susp:false,resumed:true}; }
+    return {susp:true,why:st.why,at:st.at,shadow:sh.n||0,shadowR:sh.n?sh.avgR:null};
+  }
+  const live=REG.trades('live').filter(t=>t.eng===eid&&t.state==='CLOSED'&&t.outcome!=='MISSED'&&(t.tSig||0)>=(st.from||0)).sort((a,b)=>(a.tSig||0)-(b.tSig||0)).slice(-LIVEG.win);
+  if(live.length<LIVEG.minN) return {susp:false,n:live.length};
+  const ns=noSkill(live), p=perf(live); if(!ns.n) return {susp:false,n:0};
+  const bad=(ns.n>=LIVEG.minN&&ns.z<=LIVEG.zStop)?'only '+ns.hits+' of its last '+ns.n+' live signals reached target 1, where chance alone gives about '+Math.round(ns.base*ns.n):(ns.n>=LIVEG.minLoss&&p.avgR<0&&ns.z<.5)?'its last '+ns.n+' live signals averaged '+p.avgR.toFixed(2)+'R with no sign of skill':null;
+  if(bad){ st.susp=true; st.at=now; st.why=bad; liveGuardSave(); mlog(eid+' paused: '+bad+' — it keeps being followed in the audit and resumes when that record stops losing','warn'); return {susp:true,why:bad,at:now,shadow:0,shadowR:null}; }
+  return {susp:false,n:ns.n};
+}
+function liveGuardClear(eid){ LIVEG.st[eid]={susp:false,from:Date.now()/1000,why:''}; liveGuardSave(); }
+const GUARD_GRP={PLAY:'play',MEM:'mem',SCN:'scn'};
+function guardTxt(eid){ const g=liveGuardCheck(eid,GUARD_GRP[eid]); return g.susp?' — PAUSED: '+g.why+'. It is still followed in the audit ('+g.shadow+' closed'+(g.shadowR!=null?', '+(g.shadowR>=0?'+':'')+g.shadowR.toFixed(2)+'R':'')+') and resumes when that stops losing':''; }
 /* ---------------- SCENARIO MEMORY (mi_scenario.js) ----------------
    The same self-learning machinery as the pattern memory, but the unit is a whole consolidation story: the range (shape, length, tightness, touches, volume and wick behaviour inside) and the moment it was left — a close beyond the edge,
    a wick that was rejected, a break that failed, a retest that held — with what a trade WITH and AGAINST that moment earned in the most similar cases of every market and timeframe.  Built from the very same downloads as the study,
@@ -8673,7 +8944,7 @@ function memScan(rec,id,sc){
 const SCNC={B:null,Mv:null,learning:false,msg:'',seen:0,match:0,issued:0,held:0,stale:0,veto:0,noRef:0,events:0,lastIssue:null,loaded:false}, IDB_SCN='scn1';
 async function scnLoad(){ try{ const r=await idbGet(IDB_SCN); if(r&&r.B&&r.Mv&&r.Mv.at&&!SCNC.B){ SCNC.B=r.B; SCNC.Mv=r.Mv; } }catch(e){} SCNC.loaded=true; }
 scnLoad();
-function scnStatus(){ const st=memState(SCNC.Mv,Date.now()); return Object.assign({},st,{Mv:SCNC.Mv,mode:SET.scn||'auto',learning:SCNC.learning,msg:SCNC.msg,seen:SCNC.seen,match:SCNC.match,issued:SCNC.issued,held:SCNC.held,stale:SCNC.stale,veto:SCNC.veto,noRef:SCNC.noRef,events:SCNC.events,lastIssue:SCNC.lastIssue,hasBank:!!SCNC.B}); }
+function scnStatus(){ const st=memState(SCNC.Mv,Date.now()); return Object.assign({},st,{txt:st.txt+guardTxt('SCN'),paused:!!guardTxt('SCN'),Mv:SCNC.Mv,mode:SET.scn||'auto',learning:SCNC.learning,msg:SCNC.msg,seen:SCNC.seen,match:SCNC.match,issued:SCNC.issued,held:SCNC.held,stale:SCNC.stale,veto:SCNC.veto,noRef:SCNC.noRef,events:SCNC.events,lastIssue:SCNC.lastIssue,hasBank:!!SCNC.B}); }
 async function scnLearnRun(B,prog){
   const Mv=await memJudge(B,STUDY.tfs.concat(['all']),prog,'Scenarios'); SCNC.B=B; SCNC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(k=>Mv.tfs[k].ok);
   SCNC.msg=ok.length?'scenario memory confirmed on '+ok.join(', '):'scenario memory built ('+B.n+' cases) — nothing held up on cases it had not seen';
@@ -8712,7 +8983,7 @@ async function runBacktestCore(opt,prog){
     prog('loading Bitcoin history…',0,syms.length); const btcRec=MK.syms.get('BTCUSDT'); const btcBars=btcRec?await fetchHistory(btcRec,days):[];
     const results=[]; let i=0;
     for(const r of syms){ i++; prog('replaying '+symName(r)+' ('+i+'/'+syms.length+')…',i,syms.length); let bars; try{ bars=await fetchHistory(r,days); }catch(e){ continue; } if(bars.length<ENG.minBars+200) continue;
-      const run=new BTRunner(bars,{sym:r.sym,btc:btcBars}); while(!run.step(20)) await sleep(0); results.push(run.result()); }
+      const run=new BTRunner(bars,{sym:r.sym,btc:btcBars}); await sliceRun(m=>run.step(m),4,10); results.push(run.result()); }
     const sum=btSummary(results);
     BT.trades=sum.sigs.map(compactTrade);
     BT.alerts=sum.alertList.map(a=>({stage:a.stage,dir:a.dir,done:true,hitT:a.hitT,mfe:a.mfe,mae:a.mae,fwd:a.fwd,s1:a.s1,t:a.t,src:'backtest'}));
@@ -8726,8 +8997,9 @@ const HL={tickN:0,started:false};
 async function headlessStart(opt){
   opt=opt||{}; const ok=await netStart(); if(!ok) return false; HL.started=true;
   setInterval(()=>{ HL.tickN++; try{ scanLive(); if(HL.tickN%2===0) updateMarket(); }catch(e){ ERR++; MK.lastErr=e; } },1000);
+  setInterval(scanWatch,15000);                                                    /* scan health: verdict + restart of a scan queue that has stopped */
   setTimeout(()=>{ deepTick(); setInterval(deepTick,15000); },opt.deepDelay==null?25000:opt.deepDelay);
-  setTimeout(()=>{ playTick(); setInterval(playTick,60000); },opt.playDelay==null?120000:opt.playDelay);       /* the playbook learns by itself: first attempt two minutes after start, then whenever it is due */
+  setTimeout(()=>{ playTick(); setInterval(playTick,60000); },opt.playDelay==null?45000:opt.playDelay);       /* the playbook learns by itself: first attempt two minutes after start, then whenever it is due */
   setTimeout(resumeOpen,opt.resumeDelay==null?20000:opt.resumeDelay);
   return true;
 }
@@ -8952,6 +9224,21 @@ function tierTxt(t){ return ({DEEP:'deep',GOOD:'good',THIN:'thin',MICRO:'micro'}
 function flagsOf(r){ const o=[]; if(r.isNew||(r.ageDays!=null&&r.ageDays<14)) o.push('<span class="chip s2">NEW'+(r.ageDays!=null?' '+Math.max(0,Math.floor(r.ageDays))+'d':'')+'</span>'); if(r.stale) o.push('<span class="chip d3">STALE</span>'); if(r.ev&&r.ev.M.tier==='MICRO') o.push('<span class="chip d2">MICRO</span>'); if(r.ev&&r.ev.man.risk>=45) o.push('<span class="chip d3">MANIP '+Math.round(r.ev.man.risk)+'</span>'); else if(r.ev&&r.ev.man.risk>=20) o.push('<span class="chip d2">CAUTION</span>'); if(r.venue==='S') o.push('<span class="chip s1">SPOT</span>'); return o.join(' '); }
 function sideOf(r){ return UI.dir==='L'?r.ev.up:r.ev.dn; }
 function setHTML(id,h){ const e=$(id); if(e&&e.__h!==h){ e.innerHTML=h; e.__h=h; } }
+/* Keeps the cards that are already on screen: only what changed inside a card is updated, a card that is new slides in once, a card that is gone leaves.  (Rebuilding the whole list every 2 s made every card re-run its entrance animation, so the screen flickered.) */
+function patchCards(id,h){
+  const host=$(id); if(!host||host.__h===h) return; host.__h=h;
+  const t=document.createElement('template'); t.innerHTML=h; const nn=[...t.content.children], old=new Map(), now=(typeof performance!=='undefined'?performance.now():Date.now());
+  [...host.children].forEach(c=>{ if(c.dataset&&c.dataset.id) old.set(c.dataset.id,c); });
+  const keep=new Set(); let ref=host.firstElementChild, k=0;
+  nn.forEach(n=>{ const cid=n.dataset&&n.dataset.id, e=cid&&old.get(cid);
+    if(e&&!keep.has(e)){ keep.add(e);
+      const cls=n.className, young=e.__t&&now-e.__t<1500; if((young?e.className.replace(/\s*\benter\b/,''):e.className)!==cls) e.className=cls+(young?' enter':'');
+      const inner=n.innerHTML; if(e.__i!==inner){ e.innerHTML=inner; e.__i=inner; }
+      if(e===ref) ref=ref.nextElementSibling; else host.insertBefore(e,ref);
+    } else { if(cid&&n.classList.contains('signal-card')){ n.classList.add('enter'); n.style.setProperty('--i',Math.min(k++,10)); n.__t=now; n.__i=n.innerHTML; } host.insertBefore(n,ref); keep.add(n); }
+  });
+  [...host.children].forEach(c=>{ if(!keep.has(c)) c.remove(); });
+}
 function recs(){ return [...MK.syms.values()]; }
 
 /* ---------------- RADAR ---------------- */
@@ -9084,8 +9371,8 @@ function renderEngineRadar(){
   if(!L.length){ el.innerHTML='<div class="empty"><b>No engine setup is forming'+(UI.rtf?' on the '+UI.rtf+' candles':'')+' right now.</b><br>'+(SET.tfs.length?'The engines read the '+SET.tfs.join(' / ')+' candles of the '+scanned+' most liquid coins each time a candle closes':'Timeframe scanning is switched off in Settings')+'. A setup shows here first, then moves to <b>Signals</b> only when every gate passes.</div>'; return; }
   const ST={READY:['confirming','ready'],DEVELOPING:['developing','dev'],INVALIDATED:['invalidated','inv'],DETECTED:['detected','det']};
   el.innerHTML='<div class="row hd"><span>COIN</span><span>SETUP</span><span>STATUS</span><span class="hide-m">STRENGTH</span><span class="hide-m">WAITING FOR / EVIDENCE</span></div>'+L.map(x=>{ const r=MK.syms.get(x.sym)||{sym:x.sym,base:x.sym}, up=x.dir>0, st=ST[x.status]||ST.DETECTED;
-    return '<div class="row" data-sym="'+esc(x.sym)+'"><span class="sym"><b>'+esc(symName(r))+'</b>'+prioChip(x)+'<small><span class="'+(up?'up':'dn')+'">'+(up?'LONG':'SHORT')+'</span> · '+esc(x.id)+' · <b>'+esc(x.tf)+'</b></small></span><span><small>'+esc(x.setup)+'</small></span>'+
-      '<span><span class="lc-pill '+st[1]+'">'+st[0]+'</span></span><span class="mono hide-m">'+Math.round(x.strength*100)+'<small class="mut"> · '+x.n+' cluster'+(x.n===1?'':'s')+'</small></span><span class="hide-m"><small class="mut">'+(x.wait.length?esc(x.wait.join(' · ')):esc(x.note||x.ev))+'</small></span>'+radarDetail(x)+'</div>'; }).join('')+
+    return '<div class="row" data-sym="'+esc(x.sym)+'"><span class="sym"><b>'+esc(symName(r))+'</b>'+prioChip(x)+'<small><span class="'+(x.dir===0?'mut':up?'up':'dn')+'">'+(x.dir===0?'WATCH':up?(x.amd?'LONG next':'LONG'):(x.amd?'SHORT next':'SHORT'))+'</span> · '+esc(x.id)+' · <b>'+esc(x.tf)+'</b></small></span><span><small>'+esc(x.setup)+'</small></span>'+
+      '<span><span class="lc-pill '+st[1]+'">'+st[0]+'</span></span><span class="mono hide-m">'+Math.round(x.strength*100)+'<small class="mut"> · '+(x.amd?'AMD quality':x.n+' cluster'+(x.n===1?'':'s'))+'</small></span><span class="hide-m"><small class="mut">'+(x.wait.length?esc(x.wait.join(' · ')):esc(x.note||x.ev))+'</small></span>'+radarDetail(x)+'</div>'; }).join('')+
     '<div class="note" style="margin:10px 14px">Strength ranks how cleanly a setup is formed — it is not a win probability. "Waiting for" lists what it still needs; nothing here is a signal yet. <b>Developing</b> = the structure is in place but the entry has not happened; <b>invalidated</b> = the stop level was traded through (shown for a few candles, never traded).</div>';
 }
 
@@ -9120,6 +9407,20 @@ function renderTfChips(all){
     return '<button class="chipbtn'+(UI.ftf===id?' on':'')+(n?' has':'')+'" data-tf="'+id+'" title="'+TFSIG.label[id]+(id==='1m'?' momentum scanner + engine scan':' engine scan')+(off?' — switched off in Settings':'')+'">'+id+' <b>'+n+'</b>'+(off?'<small>off</small>':'')+'</button>'; }).join('');
   el.querySelectorAll('.chipbtn').forEach(b=>{ b.onclick=()=>{ UI.ftf=b.dataset.tf; const f=$('fTf'); if(f) f.value=UI.ftf; renderSignals(); }; });
 }
+/* THE STATUS DOCK — the notes above the signal cards (portfolio, learning, scanner health, funnel…) folded into ONE line that says what matters, so on a phone or iPad the signals come first.  Opens by itself when something needs attention (scanner off or stalled, guard paused) or when there are no signals to show; the choice is remembered (Settings → dock). */
+function dockState(all,pfo){
+  let hv=null, gd=null; try{ hv=healthVerdict(); }catch(e){} try{ gd=typeof guardNow==='function'?guardNow():null; }catch(e){}
+  const bad=!RUN.on||!!(pfo&&pfo.breaker)||!!(gd&&gd.level>=2)||!!(hv&&hv.level==='bad'), warn=!bad&&(!!(gd&&gd.level>=1)||!!(hv&&hv.level==='warn')||!!(pfo&&pfo.heatHigh));
+  const wide=typeof innerWidth!=='undefined'&&innerWidth>=1000, pref=SET.dock||'auto';
+  const open=bad||!all.length||(pref==='open'?true:pref==='closed'?false:wide);
+  return {hv,gd,bad,warn,open};
+}
+function dockHtml(inner,all,pfo){
+  const d=dockState(all,pfo), lv=d.bad?'bad':d.warn?'warn':'ok', hv=d.hv, lab=!RUN.on?'OFF':hv?({ok:'working',info:'starting',warn:'check',bad:'PROBLEM'})[hv.level]:'working';
+  const sum='<span class="dk-dot lv-'+lv+'"></span><b class="dk-t">Scanner '+lab+'</b><span class="dk-s">'+all.length+' open'+(pfo&&pfo.n?' · risk '+pfo.heat.toFixed(1)+'%':'')+(d.gd&&d.gd.level>=1?' · guard '+(d.gd.level>=2?'paused':'tight'):'')+'</span><span class="dk-c">'+(d.open?'Hide':'Details')+'</span>';
+  return '<div class="dock'+(d.open?' open':'')+' lv-'+lv+'" id="dock"><button type="button" class="dock-h" id="dockBtn" aria-expanded="'+d.open+'" aria-controls="dockBody">'+sum+'</button><div class="dock-b" id="dockBody"'+(d.open?'':' inert')+'><div class="dock-in"><div class="dock-pad">'+inner+'</div></div></div></div>';
+}
+function dockToggle(){ const d=$('dock'); if(!d) return; const open=!d.classList.contains('open'); SET.dock=open?'open':'closed'; d.classList.toggle('open',open); const b=$('dockBtn'), body=$('dockBody'); if(b){ b.setAttribute('aria-expanded',open); const c=b.querySelector('.dk-c'); if(c) c.textContent=open?'Hide':'Details'; } if(body){ if(open) body.removeAttribute('inert'); else body.setAttribute('inert',''); } try{ save(); }catch(e){} const sg=$('sigTop'); if(sg) sg.__h=null; }
 function renderSignals(){
   const all=REG.sigs.filter(s=>s.trade.state!=='CLOSED'), act=sigList(), P=PRESETS[SET.preset], pfo=portfolio(), fa=feedAudit();
   const w=recs().filter(r=>r.ev&&(r.ev.up.stage===2||r.ev.dn.stage===2)).length;
@@ -9135,12 +9436,12 @@ function renderSignals(){
   try{ if(typeof edgeLine==='function') top+=edgeLine(); }catch(e){}
   try{ if(typeof learnLine==='function') top+=learnLine(); }catch(e){}
   if(SET.source==='measured') top+='<div class="warn info"><b>Measured-only mode.</b> Only signals that history confirmed (Playbook, Pattern memory, Range scenarios) are issued; the other engines are followed in the audit. Change it in Settings → Signal source.</div>';
-  top+=funnelStrip();
-  setHTML('sigTop',top);
+  top+=healthStrip(); top+=funnelStrip();
+  setHTML('sigTop',dockHtml(top,all,pfo));
   renderCatChips(all); renderTfChips(all);
   const fm=UI.ftf?engineRadar(500).filter(x=>x.tf===UI.ftf).length:0;
   const cap=UI.cardMax||60, shown=act.slice(0,cap);
-  setHTML('sigActive',act.length?shown.map(safeCard).join('')+(act.length>cap?'<button class="btn" id="moreCards" style="grid-column:1/-1">Show '+Math.min(60,act.length-cap)+' more ('+(act.length-cap)+' not shown — newest first)</button>':''):'<div class="empty-radar" style="grid-column:1/-1">'+(all.length?'No active signal matches the filters.':'No active signals.')+(UI.ftf&&UI.ftf!=='1m'?'<br><span class="mut" style="font-size:12px">'+(SET.tfs.indexOf(UI.ftf)<0?UI.ftf+' scanning is switched off in Settings.':fm+' '+UI.ftf+' setup'+(fm===1?' is':'s are')+' forming on the Radar tab — a signal appears only after every gate passes.')+'</span>':'')+'</div>');
+  patchCards('sigActive',act.length?shown.map(safeCard).join('')+(act.length>cap?'<button class="btn" id="moreCards" style="grid-column:1/-1">Show '+Math.min(60,act.length-cap)+' more ('+(act.length-cap)+' not shown — newest first)</button>':''):'<div class="empty-radar" style="grid-column:1/-1">'+(all.length?'No active signal matches the filters.':'No active signals.')+(UI.ftf&&UI.ftf!=='1m'?'<br><span class="mut" style="font-size:12px">'+(SET.tfs.indexOf(UI.ftf)<0?UI.ftf+' scanning is switched off in Settings.':fm+' '+UI.ftf+' setup'+(fm===1?' is':'s are')+' forming on the Radar tab — a signal appears only after every gate passes.')+'</span>':'')+'</div>');
   UI.cardChk={shown:$$('#sigActive .signal-card').length,expected:Math.min(cap,act.length)}; { const mb=$('moreCards'); if(mb) mb.onclick=()=>{ UI.cardMax=cap+60; renderSignals(); }; }
   /* feed */
   const items=feedItems(40), bad=!fa.ok;
@@ -9324,7 +9625,7 @@ function renderMarkets(){
 function srcPill(name,ok){ return '<span class="src '+(ok===true?'ok':ok===false?'bad':'')+'"><i></i>'+name+'</span>'; }
 function renderSystem(){
   const H=MK.health, conns=Object.values(MK.conns), fa=feedAudit(), htfN=recs().filter(r=>r.htf&&r.htf.ok).length;
-  setHTML('healthBox','<div>'+srcPill('Binance futures REST',H.fapi)+srcPill('Binance spot REST',H.spot)+srcPill('24h tickers',H.fapiT)+srcPill('Bybit prices (cross-check)',H.bybit)+srcPill('Bybit market list',H.bybitU)+srcPill('Bybit tickers',H.bybitT)+srcPill('OKX',H.okx)+srcPill('Fear &amp; Greed',H.fng)+srcPill('Global market (CoinPaprika)',H.global)+srcPill('Server clock',H.time)+'</div>'+
+  setHTML('healthBox',healthStrip()+'<div>'+srcPill('Binance futures REST',H.fapi)+srcPill('Binance spot REST',H.spot)+srcPill('24h tickers',H.fapiT)+srcPill('Bybit prices (cross-check)',H.bybit)+srcPill('Bybit market list',H.bybitU)+srcPill('Bybit tickers',H.bybitT)+srcPill('OKX',H.okx)+srcPill('Fear &amp; Greed',H.fng)+srcPill('Global market (CoinPaprika)',H.global)+srcPill('Server clock',H.time)+'</div>'+
     '<div style="margin-top:10px">'+conns.map(c=>'<span class="src '+(c.ok?'ok':'bad')+'"><i></i>WS '+esc(c.name)+'</span>').join('')+'</div>'+
     '<table class="t" style="margin-top:12px"><tr><td>Messages received</td><td>'+MK.cnt.msg.toLocaleString()+'</td><td>Candles closed</td><td>'+MK.cnt.bars.toLocaleString()+'</td></tr><tr><td>REST requests</td><td>'+MK.cnt.req+' ('+MK.cnt.err+' errors)</td><td>Reconnects</td><td>'+MK.cnt.reconn+'</td></tr><tr><td>Evaluations</td><td>'+EVALS.toLocaleString()+'</td><td>Engine errors</td><td>'+ERR+'</td></tr><tr><td>Stale markets</td><td>'+(MKT.stale||0)+'</td><td>Clock offset</td><td>'+MK.offset+' ms</td></tr><tr><td>Coins with multi-timeframe data</td><td>'+htfN+'</td><td>Feed audit</td><td>'+(fa.ok?'<b class="up">consistent</b>':'<b class="dn">inconsistent</b>')+'</td></tr><tr><td>Mode</td><td colspan="3">'+(MK.pollMode?'<b class="amb">REST polling (sockets unreachable) — top 60 coins only</b>':MK.wsOK?'<b class="up">Live WebSocket streams</b>':'<b class="amb">Connecting…</b>')+'</td></tr></table>');
   $('healthSub').textContent=(MK.counts?MK.counts.total+' markets':'');
@@ -9338,6 +9639,32 @@ function renderSystem(){
     '<h4 class="mut" style="margin:14px 0 6px">Setups that passed the gates but were deliberately not issued</h4>'+(SUPP.length?'<div class="tw"><table class="t"><tr><th>Time</th><th>Coin</th><th>Side</th><th>Evidence</th><th>Reason</th></tr>'+SUPP.slice(0,25).map(x=>'<tr><td class="mut">'+dhm(x.t)+'</td><td>'+esc(x.sym.replace(/USDT$/,''))+'</td><td class="'+(x.dir>0?'up':'dn')+'">'+(x.dir>0?'LONG':'SHORT')+'</td><td>'+x.score+'</td><td>'+esc(x.why)+(x.n>1?' <span class="mut">(×'+x.n+')</span>':'')+'</td></tr>').join('')+'</table></div>':'<div class="note">None so far.</div>'));
   setHTML('logBox',MK.log.slice(0,40).map(l=>'<div class="logl '+l.type+'">['+new Date(l.t).toLocaleTimeString()+'] '+esc(l.msg)+'</div>').join('')||'<div class="note">No events yet.</div>');
 }
+/* SCAN HEALTH on screen: one line on the Signals tab and the System tab, with a "Copy report" button that puts every number on the clipboard */
+function healthVerdict(){ let v=SCANH.v; try{ v=healthEval(healthObs()); SCANH.v=v; }catch(e){} return v; }
+function healthStrip(){ const v=healthVerdict(); if(!v) return ''; const col=v.level==='ok'?'up':v.level==='bad'?'dn':'mut', lab={ok:'working',info:'starting',warn:'check',bad:'PROBLEM'}[v.level];
+  const rs=SCANH.heals?' (restarted '+SCANH.heals+'×'+(SCANH.lastHeal?' · last '+esc(SCANH.lastHeal):'')+')':'', btn='<button id="hrCopy" class="btn sm" style="margin-left:6px;flex:none">Copy report</button>';
+  /* healthy: ONE short line (the full text is in the tooltip) so the signal cards keep the screen; a problem gets the full text */
+  if(v.level==='ok'||v.level==='info') return '<div class="note funnel" style="display:flex;align-items:center;gap:6px" title="'+esc(v.txt)+'"><b class="'+col+'" style="flex:none">Scanner: '+lab+'</b><span class="mut" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">· '+esc(v.txt)+esc(rs)+'</span>'+btn+'</div>';
+  return '<div class="note funnel"><b class="'+col+'">Scanner: '+lab+'</b> · '+esc(v.txt)+(rs?' <span class="mut">'+esc(rs)+'</span>':'')+btn+'</div>'; }
+function healthReport(){
+  const v=healthVerdict(), D=DIAG, L=[], nm=(a,c)=>L.push(a+': '+c);
+  L.push('ORBIT AI health report — '+new Date().toString()); nm('Build',APP_BUILD); nm('Device',(typeof navigator!=='undefined'?navigator.userAgent:'?')); nm('Page open for',Math.round(perfNow()/60000)+' min');
+  nm('Verdict',v.state+' — '+v.txt); v.line.forEach(x=>L.push('  · '+x));
+  nm('Scanner switch',RUN.on?'on':'OFF'); nm('Timeframes on',(SET.tfs||[]).join(' ')); nm('Preset',SET.preset+' · engine-led: '+!!(PRESETS[SET.preset]&&PRESETS[SET.preset].indep));
+  nm('Scan load',Math.round(TFL.duty*100)+'% busy · 1-minute universe scale '+TFL.scale.toFixed(2)); nm('Watchdog restarts',SCANH.heals+(SCANH.lastHeal?' (last '+SCANH.lastHeal+')':''));
+  nm('Feed health',JSON.stringify(MK.health)); nm('Hydration',MK.hydrate.done+'/'+MK.hydrate.total+(MK.hydrate.running?' (running)':'')); nm('Engine errors',ERR+(MK.lastErr?' — last: '+(MK.lastErr.message||MK.lastErr):''));
+  nm('Funnel since opened','evaluations '+D.evals+' · tf scans '+D.tfScan+' · hits '+D.tfHit+' · passed gates '+D.tfGate+' · issued '+D.tfIssued+' (1m: '+D.issued+') · held: contest '+(D.contest||0)+', AMD '+(D.amdHold||0)+', guard '+(D.guardBlock||0));
+  try{ const why={}; Object.values(D.tfBy).forEach(W=>{ Object.keys(W.why).forEach(k=>{ why[k]=(why[k]||0)+W.why[k]; }); }); nm('Where setups stopped',Object.entries(why).sort((a,c)=>c[1]-a[1]).slice(0,8).map(([k,n])=>k+' x'+n).join(' · ')||'none yet'); }catch(e){}
+  try{ const g=guardState(REG.trades('live'),nowSec()); nm('Accuracy guard','level '+g.level+(g.txt?' — '+g.txt:'')); }catch(e){}
+  try{ nm('Live engine pauses',['PLAY','MEM','SCN'].map(e=>e+': '+(guardTxt(e)||'running')).join(' | ')); }catch(e){}
+  try{ nm('Learning',[playStatus().txt,memStatus().txt,scnStatus().txt].join(' | ')); }catch(e){}
+  nm('Settings',JSON.stringify({guard:SET.guard,lguard:SET.lguard,decide:SET.decide,amd:SET.amd,play:SET.play,mem:SET.mem,scn:SET.scn,edge:SET.edge,source:SET.source,minQ:SET.minQ,htfBlock:SET.htfBlock,precision:SET.precision}));
+  nm('Signals','open '+REG.sigs.filter(x=>x.src==='live'&&x.trade&&x.trade.state!=='CLOSED').length+' · issued in the last 24 h '+REG.sigs.filter(x=>x.src==='live'&&nowSec()-(x.t||0)<86400).length);
+  L.push('Last events:'); MK.log.slice(0,12).forEach(l=>L.push('  '+new Date(l.t).toLocaleTimeString()+' '+l.msg));
+  return L.join('\n');
+}
+function copyHealth(btn){ const t=healthReport(), done=ok=>{ if(btn){ btn.textContent=ok?'Copied ✔':'Select and copy below'; setTimeout(()=>{ btn.textContent='Copy report'; },2500); } if(!ok){ let ta=document.getElementById('hrText'); if(!ta){ ta=document.createElement('textarea'); ta.id='hrText'; ta.style.cssText='width:100%;height:220px;font-size:11px'; (btn&&btn.parentNode||document.body).appendChild(ta); } ta.value=t; ta.focus(); ta.select(); } };
+  try{ if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(()=>done(true),()=>done(false)); return; } }catch(e){} done(false); }
 /* one line on the Signals tab: where setups stopped since the page was opened — so a quiet feed is explained, not guessed at */
 function funnelStrip(){
   const T={scan:0,hit:0,pass:0,issued:0,issuedB:0}, why={}; Object.values(DIAG.tfBy).forEach(W=>{ T.scan+=W.scan; T.hit+=W.hit; T.pass+=W.pass; T.issued+=W.issued; T.issuedB+=W.issuedB||0; Object.keys(W.why).forEach(k=>{ why[k]=(why[k]||0)+W.why[k]; }); });
@@ -9365,9 +9692,14 @@ function renderSettings(){
     '<label class="note">Account size (USD) — position sizing &amp; paper account</label><input class="ctl" type="number" min="100" step="100" data-set="acct" value="'+SET.acct+'">'+
     '<label class="note">Risk per trade</label>'+o('riskPct',[[.25,'0.25% of account'],[.5,'0.5% of account'],[1,'1% of account'],[2,'2% of account']])+
     '<label class="note">Accuracy guard — the engine watches its own last signals. 3 stop-losses in a row (or 6 of the last 8): only class A signals are issued until one wins. 5 in a row: nothing is issued for 45 minutes, then class A only. It never promises a win; it stops the engine from repeating what has just failed</label>'+o('guard',[['auto','Auto — tighten after a losing streak (default)'],['off','Off']])+
+    '<label class="note">Clear side only — a setup is not issued when BOTH sides have strong evidence and neither leads clearly (for example long 78 against short 69): there is no clear side to take. Such setups are followed in the held-back audit, so you can see later whether skipping them was right</label>'+o('decide',[['auto','Auto — skip two-sided markets (default)'],['off','Off — issue them anyway']])+
+    '<label class="note">AMD — the three phases of a manipulated move: accumulation (a quiet range), manipulation (one edge raided and rejected), distribution (the displacement the other way). The radar lists every market in a phase and what it waits for; a signal that runs against a fresh, strong distribution is held back (and followed in the audit)</label>'+o('amd',[['auto','Auto — scan, list and judge signals by it (default)'],['off','Off']])+
+    '<label class="note">Motion — full animation (default), light (cards and tabs slide in, but nothing animates endlessly — easier on the battery) or off. The device\'s own "reduce motion" setting is always respected</label>'+o('motion',[['full','Full (default)'],['light','Light — no endless animations'],['off','Off']])+
+    '<label class="note">Status line above the signals — folds the notes (portfolio, learning, scanner health) into one line so the signals come first. Auto = folded on phone and iPad, open on a wide screen; it opens by itself when something needs attention</label>'+o('dock',[['auto','Auto (default)'],['open','Always open'],['closed','Folded unless something needs attention']])+
     '<label class="note">Measured edge — the engine measures, on the candles of every market it scans, what price did after liquidity raids (did it turn, or keep going?). Where that is PROVEN to fail on this market right now (enough results, interval clear of 50%), raid-based signals are held back. Everywhere else nothing changes. Off = measure only</label>'+o('edge',[['auto','Auto — hold raid signals only where raids are proven to fail (default)'],['off','Off — measure only']])+
     '<label class="note">Playbook — the self-learning engine: it studies real exchange history by itself every few hours and issues signals only from setups that held up on history that did not choose them (hit rate 55% or more, costs included). Shadow = learn and follow what it would issue, issue nothing. Off = no learning, no signals</label>'+o('play',[['auto','Auto — learn and issue signals from proven setups (default)'],['shadow','Shadow — learn, follow it in the audit, issue nothing'],['off','Off']])+
     '<label class="note">Pattern memory — remembers how every candle of the big markets, metals and energy contracts looked and what followed, and reads the market now by the most similar past states. It signals only on the markets and timeframes where it held up on history it had not seen, and only above the confidence that history chose. Shadow = follow it in the audit, issue nothing</label>'+o('mem',[['auto','Auto — signals from confirmed timeframes (default)'],['shadow','Shadow — follow it in the audit, issue nothing'],['off','Off']])+
+    '<label class="note">Live kill-switch — the learned engines (Playbook, Pattern memory, Range scenarios) pause themselves when their own last live signals do clearly worse than chance, keep being followed in the audit, and resume when that record stops losing</label>'+o('lguard',[['auto','On — pause a failing engine (default)'],['off','Off — never pause']])+
     '<label class="note">Range scenarios — reads the whole story of a consolidation (rectangle, triangle, wedge, channel) and what price did at its edge: a close beyond it, a rejected wick, a break that failed, a retest that held. It remembers what a trade with and against each such moment earned in every study market and timeframe, and signals only on the timeframes where that held up on cases it had not seen. Shadow = follow it in the audit, issue nothing</label>'+o('scn',[['auto','Auto — signals from confirmed readings (default)'],['shadow','Shadow — follow it in the audit, issue nothing'],['off','Off']])+
     '<label class="note">Signal source — the older engines (ICT, structure, momentum …) have no measured proof that they beat chance. In measured-only mode they are still followed in the audit but issue nothing; only the Playbook, the Pattern memory and the Range scenarios — which signal when history confirmed them — appear. Expect far fewer signals, and none at all when history confirms nothing</label>'+o('source',[['all','All engines (default)'],['measured','Measured only — Playbook, Pattern memory, Range scenarios']])+
     '<label class="note">Precise mode — fewer, cleaner signals: class A only (every gate passed) and quality score 55 or higher (Strong / Prime). Press again to go back to normal</label><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn '+(SET.flow==='strict'&&SET.minQ>=55?'primary':'')+'" data-precise="on">Precise mode'+(SET.flow==='strict'&&SET.minQ>=55?' — ON':'')+'</button><button class="btn" data-precise="off">Normal</button></div>'+
@@ -9779,7 +10111,7 @@ function playLine(){
 const PBUI={running:false,prog:''};
 async function learnUI(){
   if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); renderScenario(); } if(UI.tab==='perf') renderPerf(); };
-  rer(); const r=await playLearnRun(t=>{ PBUI.prog=t; ['stProg','pbProg'].forEach(id=>{ const e=$(id); if(e) e.textContent=t; }); });
+  rer(); if(UI.tab==='sigs') renderSignals(); const r=await playLearnRun(t=>{ PBUI.prog=t; ['stProg','pbProg','llTxt'].forEach(id=>{ const e=$(id); if(e) e.textContent=t; }); });
   PBUI.running=false; PBUI.prog=r.ok?'':r.error; rer(); if(UI.tab==='sigs') renderSignals();
 }
 /* the history study (Lab): what the market did after each setup, on real history of the markets, judged like trades */
@@ -9923,11 +10255,16 @@ function learnLine(){
   try{
     const pOff=SET.play==='off', mOff=SET.mem==='off', sOff=SET.scn==='off'; if(pOff&&mOff&&sOff) return '';
     const P=pOff?null:playStatus(), M=mOff?null:memStatus(), Sc=sOff?null:scnStatus(), busy=(P&&P.learning)||(M&&M.learning)||(Sc&&Sc.learning)||PBUI.running, parts=[];
-    if(P) parts.push('Playbook '+(P.state==='active'?P.rules.length+' rule'+(P.rules.length===1?'':'s'):P.state==='empty'?'found nothing':'not learned yet')+(SET.play==='shadow'?' (shadow)':''));
-    if(M) parts.push('Memory '+(M.state==='active'?M.ok.join('/')+' confirmed':M.state==='empty'?'found nothing':'not built yet')+(SET.mem==='shadow'?' (shadow)':''));
-    if(Sc) parts.push('Scenarios '+(Sc.state==='active'?Sc.ok.map(scnKeyName).join('/')+' confirmed':Sc.state==='empty'?'found nothing':'not built yet')+(SET.scn==='shadow'?' (shadow)':''));
+    if(P) parts.push('Playbook '+(P.state==='active'?P.rules.length+' rule'+(P.rules.length===1?'':'s'):P.state==='empty'?'found nothing':'not learned yet')+(SET.play==='shadow'?' (shadow)':'')+(P.paused?' PAUSED (live results below chance)':''));
+    if(M) parts.push('Memory '+(M.state==='active'?M.ok.join('/')+' confirmed':M.state==='empty'?'found nothing':'not built yet')+(SET.mem==='shadow'?' (shadow)':'')+(M.paused?' PAUSED (live results below chance)':''));
+    if(Sc) parts.push('Scenarios '+(Sc.state==='active'?Sc.ok.map(scnKeyName).join('/')+' confirmed':Sc.state==='empty'?'found nothing':'not built yet')+(SET.scn==='shadow'?' (shadow)':'')+(Sc.paused?' PAUSED (live results below chance)':''));
+    const sts=[P,M,Sc].filter(Boolean).map(x=>x.state);
+    if(!busy&&sts.length&&sts.every(x=>x==='none')){                                   /* nothing has been learned on this device yet: say why and what happens next */
+      const nm=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated).length, fail=/failed/.test(PLAYC.msg||'');
+      return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: not learned yet — '+(fail?esc(PLAYC.msg)+' · it tries again within 20 minutes — or:':nm<30?'waiting for markets to load ('+nm+'/30), then it studies real history by itself (a few minutes)':'it starts by itself within a minute (a few minutes of work)')+' <button class="btn" id="llLearn">Learn now</button></div>';
+    }
     const iss=(P?P.issued:0)+(M?M.issued:0)+(Sc?Sc.issued:0), act=(P&&P.state==='active')||(M&&M.state==='active')||(Sc&&Sc.state==='active');
-    return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: '+parts.join(' · ')+(busy?' · studying history…':act?' · '+iss+' issued':' · no measured signals yet')+'</div>';
+    return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: '+parts.join(' · ')+(busy?' · studying history… <span id="llTxt" class="mut">'+esc(PLAYC.msg||PBUI.prog||'')+'</span>':act?' · '+iss+' issued':' · no measured signals yet')+'</div>';
   }catch(e){ return ''; }
 }
 function auditBlock(){
@@ -10063,6 +10400,7 @@ function renderEngines(){
 function applySpotTab(){ const off=SET.spotOn===false; $$('.tab[data-tab="spot"]').forEach(b=>{ b.style.display=off?'none':''; }); const v=$('v-spot'); if(off&&v) v.hidden=true; return off; }
 function showTab(t){
   if(t==='spot'&&applySpotTab()) t='radar'; else applySpotTab();
+  if(t==='sigs'&&UI.tab!=='sigs'){ const sh=$('sigActive'); if(sh){ sh.__h=null; sh.innerHTML=''; } }   /* coming back to the tab: the cards slide in again, one after the other */
   UI.tab=t; $('viewTitle').textContent=TITLES[t]||''; Object.keys(TITLES).forEach(x=>{ const e=$('v-'+x); if(e) e.hidden=(x!==t); }); $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
   if(t==='sigs') renderSignals(); if(t==='radar'){ renderMood(); renderLive(); renderNine(); } if(t==='opps') renderOpps(); if(t==='gain') renderGainers(); if(t==='spot') renderSpot(true); if(t==='mkts') renderMarkets(); if(t==='bt') renderBT(); if(t==='perf') renderPerf(); if(t==='eng') renderEngines(); if(t==='sys'){ renderSystem(); renderCoverage(); }
   window.scrollTo(0,0);
@@ -10093,7 +10431,8 @@ function bind(){ fillEngineFilter();
     const cc=e.target.closest('#sigActive .signal-card.compact[data-id]'); if(cc&&!e.target.closest('#sheet')){ const sg=REG.sigs.find(x=>x.id===cc.dataset.id); if(sg){ openDetail(sg.sym,sg.id); return; } }
     const t=e.target.closest('[data-sym]'); if(t&&!e.target.closest('summary,details')&&!e.target.closest('#sheet')){ openDetail(t.dataset.sym); return; }
     if(e.target.id==='btRun') runBacktestUI();
-    if(e.target.id==='stRun'||e.target.id==='pbLearn') learnUI();
+    if(e.target.id==='stRun'||e.target.id==='pbLearn'||e.target.id==='llLearn') learnUI();
+    if(e.target.id==='hrCopy') copyHealth(e.target); if(e.target.closest&&e.target.closest('#dockBtn')) dockToggle();
     if(e.target.id==='mfGo'){ MFUI.sym=$('mfSym').value; MFUI.tf=$('mfTf').value; try{ MFUI.html=memFindRun(MFUI.sym,MFUI.tf); }catch(err){ MFUI.html='<div class="note">Could not read this market: '+esc(err.message)+'</div>'; } renderMemory(); }
     if(e.target.id==='scGo'){ SBUI.tf=$('scTf').value; try{ SBUI.html=scnScanRun(SBUI.tf); }catch(err){ SBUI.html='<div class="note">Could not scan: '+esc(err.message)+'</div>'; } renderScenario(); }
     if(e.target.id==='stCopy'&&STUDYC.rep) copyText(studyText(STUDYC.rep),e.target);
@@ -10103,15 +10442,17 @@ function bind(){ fillEngineFilter();
     if(e.target.id==='btNotif'&&'Notification' in window){ Notification.requestPermission().then(p=>{ SET.notify=(p==='granted'); save(); toast(p==='granted'?'Browser notifications enabled':'Notifications were not allowed by the browser','W'); }); } });
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-tfset]'); if(!b) return; const id=b.dataset.tfset, i=SET.tfs.indexOf(id); if(i>=0) SET.tfs.splice(i,1); else SET.tfs.push(id); SET.tfs=TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0); save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='radar') renderEngineRadar(); });
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-precise]'); if(!b) return; if(b.dataset.precise==='on'){ SET.flow='strict'; SET.minQ=55; } else { SET.flow='all'; SET.minQ=0; } save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); });
-  document.addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.set; if(!k) return; let v=e.target.value; if(v==='true') v=true; else if(v==='false') v=false; else if(v!==''&&!isNaN(+v)) v=+v; if(k==='acct'&&!(v>=100)) v=SET.acct; SET[k]=v; if(k==='scalp') applyScalp(v); CAL=null; save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='perf') renderPerf(); if(UI.tab==='bt') renderBT(); if(k==='spotN'||k==='spotOn'){ UI.spotVer=-1; setTimeout(spotTick,0); if(k==='spotOn'&&applySpotTab()&&UI.tab==='spot') showTab('radar'); else if(UI.tab==='spot') renderSpot(true); } });
+  document.addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.set; if(!k) return; let v=e.target.value; if(v==='true') v=true; else if(v==='false') v=false; else if(v!==''&&!isNaN(+v)) v=+v; if(k==='acct'&&!(v>=100)) v=SET.acct; SET[k]=v; if(k==='scalp') applyScalp(v); if(k==='motion') applyMotion(); CAL=null; save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='perf') renderPerf(); if(UI.tab==='bt') renderBT(); if(k==='spotN'||k==='spotOn'){ UI.spotVer=-1; setTimeout(spotTick,0); if(k==='spotOn'&&applySpotTab()&&UI.tab==='spot') showTab('radar'); else if(UI.tab==='spot') renderSpot(true); } });
   document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.classList&&e.target.classList.contains('compact')&&e.target.dataset.id){ const sg=REG.sigs.find(x=>x.id===e.target.dataset.id); if(sg){ e.preventDefault(); openDetail(sg.sym,sg.id); return; } } if(e.key==='Escape'){ if(UI.sel) closeDetail(); else setPop(false); } });
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v22 · 2026-12-04';
-function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.textContent=APP_BUILD.split(' ')[0]+' · SCENARIOS · '+ENGINE_ALL.length; hb.title=txt; } }catch(e){} }
+const APP_BUILD='v26 · 2026-12-06';
+function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
+/* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
+function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
 async function boot(){
-  stampBuild(); loadAll(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
+  stampBuild(); loadAll(); applyMotion(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
   window.addEventListener('beforeunload',save);
   const ok=await netStart();
   if(!ok){ $('bootText').textContent='Could not reach Binance — check the network connection (the app will keep retrying only after a reload).'; setTimeout(()=>$('bootOverlay').classList.add('off'),4500); }
