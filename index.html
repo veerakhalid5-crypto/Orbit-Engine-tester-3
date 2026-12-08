@@ -2208,7 +2208,7 @@ const ENGINE_DEFS=[
  _E(3,'Volume profile & auction market theory','PROF','signal','full','candles (volume)',['Failed auction at value-area edge'],'profile is built from bar volume spread across each bar\'s range (not tick-level)'),
  _E(4,'Price action & market structure','STRUCT','signal','full','candles',['Change of character / market-structure shift','Break of structure continuation'],''),
  _E(5,'Trendline & dynamic structure','STRUCT','signal','full','candles',['Trendline break & retest','Trendline bounce','Trendline momentum break'],''),
- _E(6,'Chart pattern recognition','PATT','signal','full','candles',['Chart-pattern breakout'],'double/triple tops-bottoms, head & shoulders, triangles, wedges, flags/pennants, rectangles, cup & handle; broadening and complex patterns are not built'),
+ _E(6,'Chart pattern recognition','PATT','signal','full','candles',['Chart-pattern breakout'],'double/triple tops-bottoms, head & shoulders, triangles, wedges, flags/pennants, rectangles, cup & handle, channels and broadening formations'),
  _E(7,'Breakout & retest intelligence','STRUCT','signal','full','candles',['Breakout retest','Failed breakout (trap)'],''),
  _E(8,'Supply & demand zones','SMC','signal','full','candles',['Supply / demand zone reaction'],''),
  _E(9,'Market microstructure & liquidity imbalance','BOOK','live','partial','live order-book snapshot',['Order-book pressure'],'snapshot of the book at scan time only; no book history, so replenishment/layering is limited to spoof-like wall disappearance'),
@@ -2256,8 +2256,8 @@ const ENGINE_DEFS=[
 ];
 const ENG_BY={}; ENGINE_DEFS.forEach(e=>{ ENG_BY[e.id]=e; });
 function engineCoverage(){
-  const c={total:ENGINE_DEFS.length,signal:0,live:0,context:0,none:0,full:0,partial:0,built:0};
-  ENGINE_DEFS.forEach(e=>{ c[e.kind]++; if(e.built==='full') c.full++; else if(e.built==='partial') c.partial++; }); c.built=c.full+c.partial; return c;
+  const c={total:ENGINE_ALL.length,signal:0,live:0,context:0,none:0,full:0,partial:0,built:0};
+  ENGINE_ALL.forEach(e=>{ c[e.kind]++; if(e.built==='full') c.full++; else if(e.built==='partial') c.partial++; }); c.built=c.full+c.partial; return c;
 }
 
 /* ---------------- helpers ---------------- */
@@ -2302,7 +2302,7 @@ function dSMC(F,t,out){
       const s=.42+.06*rk+(e.rej>=.5?.06:0)+(e.rv>=1.3?.05:0)+(e.flip?.04:0)+(e.n>1?.04:0)+(e.ex>=.5?.03:0)-(t-sw.j)*.03;
       out.push(_hit('E02','Liquidity sweep & reclaim',e.dir,s,['swept '+(e.dir>0?'sell':'buy')+'-side liquidity at '+(KIND_TXT[e.kind]||'a level')+(e.n>1?' (×'+e.n+' equal levels)':'')+' and closed back '+e.cb.toFixed(1)+' ATR '+(e.dir>0?'above':'below')+' it','rejection wick '+Math.round(e.rej*100)+'% of the range'],{inval:e.dir>0?e.ext-.12*a:e.ext+.12*a,lvl:e.lvl,age:t-sw.j})); } }
   const ind=_last(F.indAt,t,1); if(ind&&ind.e.zone){ const e=ind.e, Z=e.zone, q=zoneQualityNow(Z,zoneState(F,Z,ind.j));
-    if(q>=50&&(e.dir>0?F.C[t]>F.O[t]:F.C[t]<F.O[t])) out.push(_hit('E02','Inducement into zone',e.dir,.42+clip((q-50)/150,0,.2)+(F.rv[t]>=1.2?.04:0),['a minor '+(e.dir>0?'low':'high')+' was taken inside a '+zoneLabel(Z)+' (quality '+q+'/100) and price turned'],{inval:e.dir>0?Z.bot-.15*a:Z.top+.15*a,entry:[Z.bot,Z.top],age:t-ind.j})); }
+    if(q>=50&&(e.dir>0?F.C[t]>F.O[t]:F.C[t]<F.O[t])) out.push(_hit('E02','Inducement into zone',e.dir,.42+clip((q-50)/150,0,.2)+(F.rv[t]>=1.2?.04:0),['a minor '+(e.dir>0?'low':'high')+' was taken inside a '+zoneLabel(Z)+' (quality '+q+'/100) and price turned'],{inval:e.dir>0?Z.bot-.15*a:Z.top+.15*a,entry:[Z.bot,Z.top],age:t-ind.j,meta:{reversal:true}})); }
   for(let j=t;j>=Math.max(0,t-1);j--){
     const evs=(F.zr[j]||[]).concat(F.zxr[j]||[]);
     for(const e of evs){ const Z=e.z, d=e.dir; if(j<t&&!(d>0?F.C[t]>F.C[j]:F.C[t]<F.C[j])) continue;
@@ -2347,7 +2347,10 @@ function dPattern(F,t,out){
   if(t<70) return; const a=F.atr[t]; let best=null;
   for(const p of F.patAt(t)){ if(!p.dir||p.status!=='breakout'||p.brkI==null||t-p.brkI>2||p.q<60) continue; if(!best||p.q>best.q) best=p; }
   if(!best) return; const p=best, s=.4+clip((p.q-60)/40,0,1)*.22+(F.rv[p.brkI]>=1.3?.05:0)-(t-p.brkI)*.03;
-  out.push(_hit('E06',p.name+' breakout',p.dir,s,[p.name+' (pattern quality '+Math.round(p.q)+'/100) broke out '+(t-p.brkI)+' bar'+(t-p.brkI===1?'':'s')+' ago'+(F.rv[p.brkI]>=1.3?' on volume ×'+F.rv[p.brkI].toFixed(1):'')],{inval:p.stop!=null?p.stop:F.C[t]-p.dir*2*a,tgt:p.target!=null?[p.target]:null,lvl:p.level,age:t-p.brkI}));
+  /* head & shoulders, double/triple tops-bottoms, wedges and broadening tops are textbook REVERSAL patterns (and rounding tops/bottoms within the cup family);
+     flags/pennants, triangles, rectangles and channels are textbook CONTINUATION patterns — only the former get the reversal waiver (see isReversalSetup) */
+  const revPat=/^(hs|double|triple|wedge|broad)$/.test(p.fam)||/Rounding/.test(p.name);
+  out.push(_hit('E06',p.name+' breakout',p.dir,s,[p.name+' (pattern quality '+Math.round(p.q)+'/100) broke out '+(t-p.brkI)+' bar'+(t-p.brkI===1?'':'s')+' ago'+(F.rv[p.brkI]>=1.3?' on volume ×'+F.rv[p.brkI].toFixed(1):'')],Object.assign({inval:p.stop!=null?p.stop:F.C[t]-p.dir*2*a,tgt:p.target!=null?[p.target]:null,lvl:p.level,age:t-p.brkI},revPat?{meta:{reversal:true}}:null)));
 }
 function dBreakout(F,t,out){
   const a=F.atr[t]; const rt=(F.retestAt[t]||[]).find(e=>e.healthy&&e.rej>=.35);
@@ -2449,7 +2452,7 @@ function dKalman(F,t,out){
   const e20=F.ema20[t]; if(!fin(e20)||(d>0?F.C[t]<e20:F.C[t]>e20)||F.rv[t]<1) return;
   const ch=_last(F.structAt,t,8,e=>e.dir===d&&!e.init); if(!ch) return;                         /* the filter flips often in noise: require structure to agree */
   let ex=d>0?Infinity:-Infinity; for(let j=t-6;j<=t;j++) ex=d>0?Math.min(ex,F.L[j]):Math.max(ex,F.H[j]);
-  out.push(_hit('E26','Kalman trend flip',d,.4+clip((Math.abs(k.z)-1)*.06,0,.1)+(ch.e.kind==='CHoCH'?.06:.03)+(F.rv[t]>=1.3?.04:0),['the Kalman trend filter changed slope to '+(d>0?'up':'down')+' (slope '+k.z.toFixed(1)+' standard errors) and structure agrees ('+ch.e.kind+' '+(t-ch.j)+' bars ago)'],{inval:ex-d*.15*a,age:0}));
+  out.push(_hit('E26','Kalman trend flip',d,.4+clip((Math.abs(k.z)-1)*.06,0,.1)+(ch.e.kind==='CHoCH'?.06:.03)+(F.rv[t]>=1.3?.04:0),['the Kalman trend filter changed slope to '+(d>0?'up':'down')+' (slope '+k.z.toFixed(1)+' standard errors) and structure agrees ('+ch.e.kind+' '+(t-ch.j)+' bars ago)'],{inval:ex-d*.15*a,age:0,meta:{reversal:true}}));
 }
 function dChangePoint(F,t,out){
   const c=qCusum(F,t); if(!c||!c.hit) return; const a=F.atr[t], rg=F.regimeAt(t), d=c.hit.dir; if(rg.state==='CHOP') return;
@@ -3379,7 +3382,7 @@ function dTPO(F,t,out){
             'Two consecutive 30-minute periods closed back inside the value area ('+pf(done[m].c)+', '+pf(acc.c)+') — price was accepted inside; it has travelled '+Math.round(Math.max(0,trav)*100)+'% of the area since',
             'Textbook "80 % rule": after such acceptance price is expected to travel to the other side of the value area ('+pf(opp)+') — a textbook rule, not a measured probability on this market'],
             {inval,tgt:tg,entry:[eLo,eHi],age,lvl:edge,
-              meta:{model:'Market profile — 80% rule ('+(d<0?'open above':'open below')+' the previous value area)',expect:'price accepted back inside the previous day\'s value area is expected to rotate through it to the opposite edge ('+pf(opp)+')',
+              meta:{reversal:true,model:'Market profile — 80% rule ('+(d<0?'open above':'open below')+' the previous value area)',expect:'price accepted back inside the previous day\'s value area is expected to rotate through it to the opposite edge ('+pf(opp)+')',
                 checks:['opened '+(d<0?'above':'below')+' the previous value area ('+pf(open)+')','two consecutive 30-minute closes inside the value area','no later period closed outside it again','travelled only '+Math.round(Math.max(0,trav)*100)+'% of the area so far','previous value area >= 2 typical periods wide'],
                 exit:'stop '+pf(inval)+' (0.5 ATR beyond the re-entered value-area edge '+pf(edge)+'); targets '+tg.map(pf).join(' → ')+' (POC, opposite edge); stand aside if a 30-minute period closes back '+(d<0?'above ':'below ')+pf(edge),
                 va:[VAL,VAH],poc:POC,open}}));
@@ -4022,6 +4025,42 @@ function apexRead(F,t,px){
     zones:{below,above},draw:{up:dtx(dr&&dr.up),dn:dtx(dr&&dr.dn)},follow,scenario:scen};
 }
 if(typeof module!=='undefined') module.exports={ENGINE_APEX,dApex,apexModel,apexRead};
+
+/* ===== src/engine/engine_div.js ===== */
+/* ================================================================
+   RSI MOMENTUM DIVERGENCE (E73) — classic, textbook regular divergence between price's last two confirmed swing extremes and the 14-period RSI every series already carries (F.rsi).
+   Bullish: the latest confirmed swing low is LOWER than the one before it while RSI at that low is HIGHER (momentum did not confirm the new low) — expects a reversal up.
+   Bearish: the mirror image at swing highs — a higher high with a lower RSI high — expects a reversal down.
+   Fires once, on the bar the second swing is confirmed (_pivSeq — the same causal, alternating swing-point helper dDow / dElliott / dGann already use), never replayed on a stale swing.
+   A single-indicator read, so it requires a real RSI gap and a real price gap before it fires, and is weighted as one voice among many rather than a standalone call.
+   ================================================================ */
+const ENGINE_DIV=[
+ _E(73,'RSI momentum divergence','MOM','signal','full','candles',
+  ['Bullish divergence','Bearish divergence'],
+  'classic regular divergence between price\'s last two confirmed swing extremes and a 14-period RSI; a single, widely-taught momentum signal, independent of the SMC / ICT engines — strongest when the earlier swing was itself overbought or oversold')
+];
+ENGINE_DIV.forEach(e=>{ ENG_BY[e.id]=e; ENGINE_EXT.push(e); ENGINE_ALL.push(e); });
+function dDivergence(F,t,out){
+  const a=F.atr[t]; if(!(a>0)) return;
+  const seq=_pivSeq(F,t); if(seq.length<3) return;
+  const P2=seq[seq.length-1], P1=seq[seq.length-3];
+  if(P2.t!==P1.t||P2.ci!==t||P1.i<20) return;
+  const R=F.rsi; if(!fin(R[P1.i])||!fin(R[P2.i])) return;
+  const dir=P1.t==='H'?(P2.p>P1.p&&R[P2.i]<R[P1.i]?-1:0):(P2.p<P1.p&&R[P2.i]>R[P1.i]?1:0);
+  if(!dir) return;
+  if(Math.abs(R[P2.i]-R[P1.i])<5||Math.abs(P2.p-P1.p)<.25*a) return;
+  const entry=F.C[t], stop=dir>0?P2.p-.25*a:P2.p+.25*a, risk=Math.abs(entry-stop); if(!(risk>0)) return;
+  const tg=_ictTargets(F,t,dir,entry,risk,P2.i); if(!tg.list.length) return;
+  let s=.4;
+  if(dir>0?R[P1.i]<35:R[P1.i]>65) s+=.15;
+  s+=Math.min(.15,Math.abs(R[P2.i]-R[P1.i])/40);
+  s+=Math.min(.1,Math.abs(P2.p-P1.p)/(3*a));
+  const ev=[(dir>0?'price made a lower low ('+pf(P1.p)+' → '+pf(P2.p)+') while RSI(14) made a higher low ('+Math.round(R[P1.i])+' → '+Math.round(R[P2.i])+')':'price made a higher high ('+pf(P1.p)+' → '+pf(P2.p)+') while RSI(14) made a lower high ('+Math.round(R[P1.i])+' → '+Math.round(R[P2.i])+')'),
+    'classic regular '+(dir>0?'bullish':'bearish')+' divergence — momentum did not confirm the new extreme'];
+  out.push(_hit('E73',dir>0?'Bullish divergence':'Bearish divergence',dir,s,ev,{inval:stop,tgt:tg.list.map(x=>x.p),lvl:P2.p,age:0,meta:{reversal:true,divergence:{p1i:P1.i,p1p:P1.p,p1rsi:Math.round(R[P1.i]*10)/10,p2i:P2.i,p2p:P2.p,p2rsi:Math.round(R[P2.i]*10)/10}}}));
+}
+_DET.push(dDivergence);
+if(typeof module!=='undefined') module.exports={ENGINE_DIV,dDivergence};
 
 /* ===== src/engine/methods.js ===== */
 /* ================================================================
@@ -5095,7 +5134,7 @@ if(typeof module!=='undefined') module.exports={engGrade,engGradeFull,advSummary
    The 1-minute scanner (pump / dump momentum) is only one view of the market.  Every other timeframe gets its own scan:
      1m · 3m · 5m — built from the live 1-minute buffer
      15m · 30m · 1h · 4h — real exchange candles (downloaded by mi_net, refreshed when a candle closes)
-   On each timeframe the SAME 50-engine registry reads THAT timeframe's own candles (structure, liquidity sweeps, zones, patterns …).
+   On each timeframe the SAME full engine registry reads THAT timeframe's own candles (structure, liquidity sweeps, zones, patterns …).
    A signal needs: an engine setup of strength >= engMin that is FRESH (seen on the last 1-2 candles), plus every risk / liquidity /
    manipulation / institutional-confluence / higher-timeframe gate.  Entry, stop and targets are sized in THAT timeframe's ATR,
    and the trade may stay open for a time that fits the timeframe (a 1m idea is not held for a day, a 1h idea is not cut after an hour).
@@ -6791,7 +6830,7 @@ if(typeof module!=='undefined') module.exports={PLAY,playLearn,playState,playCon
    threshold is chosen there; on the last 25 % — never used for choosing — the same threshold must hold again: hit rate at or above MEM.minWin and net result after costs above zero with its interval.  Either the
    gate passes for a timeframe and a target shape, or the engine raises nothing for that timeframe.  Nothing here predicts: it reports how often similar states ended well, and says when it has no evidence.
    ================================================================ */
-const MEM={D:24,lags:[1,2,3,5,8,13,21,34],warm:100,stride:3,K:40,m:20,gap:6,profs:['a','c'],thetas:[.55,.58,.61,.64,.67],cut:{tr:.55,va:.75},thin:2,
+const MEM={D:24,lags:[1,2,3,5,8,13,21,34],warm:100,stride:3,K:40,m:20,gap:6,profs:['a','c'],thetas:[.55,.58,.61,.64,.67,.70,.73],cut:{tr:.55,va:.75},thin:2,
   minVal:40,minTest:30,minWin:.55,zVal:1.645,zTest:1.96,de:1.5,ttl:36*3600*1000,tiers:['DEEP','GOOD'],id:'MEM',name:'Pattern memory (measured)',
   w:[.55,.55,.55,.55,.55,.55,.55,.55, 1,.8,1,.8, 1, 1, .8,.6,.6, .8,.6, .6,.6,.5,.5, .8],
   names:['move 1 candle','move 2','move 3','move 5','move 8','move 13','move 21','move 34','position in 48-candle range','width of 48-candle range','position in 96-candle range','width of 96-candle range','volatility now vs 100 candles','volume now vs 48 candles','body','upper wick','lower wick','order-flow balance (3)','order-flow balance (12)','hour (sin)','hour (cos)','weekday (sin)','weekday (cos)','Bitcoin over 12 candles']};
@@ -9742,7 +9781,8 @@ function runSelfTest(){
   T('45-minute candles: merged from complete 15-minute groups only',()=>{ const b=[]; for(let k=1;k<=7;k++) b.push({t:900*k,o:1,h:2,l:.5,c:1.5,v:1,q:1,V:1,Q:1,n:1}); const m=mergeBars(b,3,900); return {ok:m.length===1&&m[0].t===2700&&m[0].cnt===3,detail:m.length+' candle(s)'}; });
   T('Paper account: +1R then −1R at 1% risk ends slightly below the start (compounding)',()=>{ const a=paperAccount([{state:'CLOSED',outcome:'WIN',R:1,tClose:1},{state:'CLOSED',outcome:'LOSS',R:-1,tClose:2}],10000,1); return {ok:near(a.equity,10000*1.01*.99),detail:'$'+a.equity.toFixed(2)}; });
   T('Persistence: the signal registry survives a save → load round trip',()=>{ const R2=new Registry({}); R2.load(REG.dump()); return {ok:R2.sigs.length===REG.sigs.length&&R2.alerts.length===REG.alerts.length,detail:R2.sigs.length+' signals, '+R2.alerts.length+' alerts'}; });
-  T('Engines: Apex (E72) is registered in the SMC cluster and ICT life-cycle family',()=>{ const e=ENG_BY.E72; return {ok:!!e&&e.cluster==='SMC'&&ICT_IDS.includes('E72')&&_DET.includes(dApex)&&ENGINE_ALL.length===72,detail:ENGINE_ALL.length+' engines, E72 '+(e?'present':'MISSING')}; });
+  T('Engines: Apex (E72) is registered in the SMC cluster and ICT life-cycle family',()=>{ const e=ENG_BY.E72; return {ok:!!e&&e.cluster==='SMC'&&ICT_IDS.includes('E72')&&_DET.includes(dApex)&&ENGINE_ALL.length===73,detail:ENGINE_ALL.length+' engines, E72 '+(e?'present':'MISSING')}; });
+  T('Engines: RSI divergence (E73) is registered in the MOM cluster and wired into the detector list',()=>{ const e=ENG_BY.E73; return {ok:!!e&&e.cluster==='MOM'&&e.kind==='signal'&&_DET.includes(dDivergence)&&ENGINE_ALL.length===73,detail:ENGINE_ALL.length+' engines, E73 '+(e?'present':'MISSING')}; });
   T('Market read: returns nothing for too little history, a phase for enough',()=>{ const none=apexRead(null,10,1)===null; return {ok:none&&typeof marketReads==='function',detail:'null for empty input · '+(recs().filter(r=>marketReads(r).length).length)+' coin(s) have a read now'}; });
   T('Accuracy guard: 3 stops in a row → class B held; a win resets; 5 in a row → pause that ends after 45 minutes',()=>{ const n=1e6, T0=(m,o)=>({state:'CLOSED',tClose:n-m*60,outcome:o,src:'live',closeCode:o==='LOSS'?'STOP_LOSS':'ALL_TARGETS'}); const a=guardState([T0(30,'WIN'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS')],n), b=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n), c=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n+50*60), d=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'WIN')],n); return {ok:a.level===1&&guardBlocks(a,'B')&&!guardBlocks(a,'A')&&b.level===2&&guardBlocks(b,'A')&&c.level===1&&d.level===0,detail:[a.level,b.level,c.level,d.level].join(' / ')}; });
   T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===6,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});
@@ -9792,7 +9832,7 @@ const COVER=[
  ['Data','On-chain flows, whale wallets, exchange reserves','na','Needs paid / keyed providers (Glassnode, Nansen, …). Not simulated.'],
  ['Data','News, event calendar, social sentiment (NLP)','na','Needs paid / keyed feeds. Only the free Fear & Greed index and BTC dominance are used. Avoid trading through scheduled events manually.'],
  ['Data','Aggregated liquidation heat-maps, other exchanges\' books and trades','na','Paid data. Bybit and OKX are used only for price / funding cross-checks.'],
- ['Engines','50-engine registry: every engine may raise BUY / SELL on its own','partial','Registry lists all 50. 20 candle engines raise signals by themselves (tagged engine + setup, with entry zone, invalidation, targets and evidence). 7 live-data engines (order-book, derivatives, other-venue, trade tape) run on candidates only. 17 are context engines that gate, rank or measure the others. 6 are NOT built (listed, never faked): TPO/market profile, Elliott waves, spectral cycles, options/gamma, L2 heat-map history, deep learning. See the Engines tab.'],
+ ['Engines','73-engine registry (the original 50 plus 23 ORBIT extension engines): every signal engine may raise BUY / SELL on its own','partial','Registry lists all 73. 45 candle engines raise signals by themselves (tagged engine + setup, with entry zone, invalidation, targets and evidence) — including the ICT family, VSA, Turtle, Dow, TPO, Elliott, Gann and RSI divergence. 7 live-data engines (order-book, derivatives, other-venue, trade tape) run on candidates only. 17 are context engines that gate, rank or measure the others. 4 are NOT built (listed, never faked): spectral cycles, options/gamma, L2 heat-map history, deep learning. TPO and Elliott are partially built (candle-based, honestly scoped) — not faked and not missing. See the Engines tab.'],
  ['Engines','Engine strength vs real hit-rate','ok','Strength (0–1) only ranks how cleanly a setup is formed. Hit-rate is shown per engine from closed signals the app actually produced (live and back-test), with a 95% interval; a Bayesian rate appears only from 10 outcomes.'],
  ['Engines','Agreement counted by independent cluster','ok','Engines reading the same event (e.g. sweep + inducement + zone reaction) share a cluster and count once — no double-counting as "confirmation".'],
  ['Engines','Engine-led preset','ok','One engine hit may raise a signal; manipulation, liquidity, lateness, structure-veto, stop / R:R / room / spread gates, higher-timeframe check and duplicate / cooldown still apply. It is the most permissive preset, so expect more signals and measure them before trusting it.'],
@@ -10375,10 +10415,10 @@ function renderCurrent(tickN){
 }
 let tickN=0, BOOT_AT=Date.now();
 function tick(){ tickN++; try{ scanLive(); if(tickN%2===0) updateMarket(); renderStatus(); renderCurrent(tickN); if(tickN%2===0) renderHeader(); if(tickN%10===1) renderTicker(); }catch(e){ ERR++; MK.lastErr=e; } if(tickN%60===0){ CAL=null; } }
-/* ---------------- engines tab: the 50-engine registry with honest status and each engine's MEASURED results ---------------- */
+/* ---------------- engines tab: the full engine registry with honest status and each engine's MEASURED results ---------------- */
 function renderEngines(){
   const cov=engineCoverage(), L=REG.trades('live').filter(t=>t.eng), B=BT.trades.filter(t=>t.eng), gl=groupPerf(L,t=>t.eng), gb=groupPerf(B,t=>t.eng);
-  $('engWarn').innerHTML='<b>How to read this page.</b> '+cov.total+' engines are registered in the specification, plus <b>'+ENGINE_EXT.length+'</b> ORBIT extension engines (the ICT family E51–E61, plus VSA, Turtle, Dow, TPO, Elliott and Gann — listed below, measured like the others; the ICT models show a <i>developing → confirmed → invalidated</i> life-cycle and only a confirmed one can become a signal). The table at the top maps the <b>50 trading methods</b> to the engines. <b>'+cov.signal+'</b> of the '+cov.total+' raise signals from candles, <b>'+cov.live+'</b> raise them from live order-book / derivatives / other-venue / trade-tape data (candidates only), <b>'+cov.context+'</b> are context engines (they gate, rank or measure the others) and <b>'+cov.none+'</b> are <u>not built</u> because the data or a validated method is not available here — they are listed, never faked. A hit-rate is shown only from closed signals this app actually produced; a strength score ranks how cleanly a setup is formed, it is <u>not</u> a probability.';
+  $('engWarn').innerHTML='<b>How to read this page.</b> '+cov.total+' engines are registered — '+ENGINE_DEFS.length+' from the original specification plus <b>'+ENGINE_EXT.length+'</b> ORBIT extension engines (the ICT family E51–E61, plus VSA, Turtle, Dow, TPO, Elliott, Gann and RSI divergence — listed below, measured like the others; the ICT models show a <i>developing → confirmed → invalidated</i> life-cycle and only a confirmed one can become a signal). The table at the top maps the <b>50 trading methods</b> to the engines. <b>'+cov.signal+'</b> of the '+cov.total+' raise signals from candles, <b>'+cov.live+'</b> raise them from live order-book / derivatives / other-venue / trade-tape data (candidates only), <b>'+cov.context+'</b> are context engines (they gate, rank or measure the others) and <b>'+cov.none+'</b> are <u>not built</u> because the data or a validated method is not available here — they are listed, never faked. A hit-rate is shown only from closed signals this app actually produced; a strength score ranks how cleanly a setup is formed, it is <u>not</u> a probability.';
   const mcell=(p,tag)=>p&&p.n?fCI(p)+' <span class="mut">n='+p.n+' · avg '+fR(p.avgR)+'</span>':'<span class="mut">'+tag+'</span>';
   const bayes=p=>{ if(!p||p.n<10) return '<span class="mut">needs ≥10</span>'; const b=betaPost(p.wins,p.n); return Math.round(b.mean*100)+'% <span class="mut">['+Math.round(b.lo*100)+'–'+Math.round(b.hi*100)+']</span>'; };
   const stat=e=>e.kind==='none'?'<span class="badge test">NOT BUILT</span>':e.kind==='context'?'<span class="badge regime">CONTEXT</span>':e.kind==='live'?'<span class="badge etype">LIVE DATA</span>':'<span class="badge confirmed">SIGNAL</span>';
@@ -10447,7 +10487,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v26 · 2026-12-06';
+const APP_BUILD='v28 · 2026-12-08';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
