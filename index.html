@@ -388,6 +388,12 @@ section[id^="v-"]:not([hidden])>*:nth-child(2){animation-delay:.05s}section[id^=
 /* -- motion switches -- */
 body.mo-lite *,body.mo-lite *::before,body.mo-lite *::after{animation-iteration-count:1!important}
 body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!important;transition:none!important}
+
+/* -- freshness cues (2026-12-09): a signal issued in the last 10 minutes gets a soft cyan ring + a NEW badge; one that has used up 80%+ of its timeframe's hold time (about to time-exit) quietly recedes. Kept last and !important on purpose — the "futuristic skin" block above already owns box-shadow/border-color on .buy/.sell at equal specificity, so without this a card's own glow would silently win and these cues would never show. -- */
+.signal-card.recent-sig{box-shadow:0 0 0 2px #3DD6E866,0 0 18px #3DD6E84d!important}
+.badge.new-sig{background:#0a2b2e;color:var(--cyan);border-color:#1f5a63;box-shadow:0 0 10px #3DD6E84d}
+.signal-card.aging-sig{opacity:.86;box-shadow:none!important;border-color:#4a3c1e!important}
+.badge.aging-sig{background:#1c160a;color:#C9A227;border-color:#4a3c12}
 </style>
 </head>
 <body>
@@ -5150,8 +5156,8 @@ const TFSIG={
   key:{'1m':'ENG1','3m':'ENG3','5m':'ENG5','15m':'ENG15','30m':'ENG30','1h':'ENG1H','4h':'ENG4H','12h':'ENG12H','1d':'ENG1D'},   // preset key written on the signal (duplicate / cooldown / statistics are per timeframe)
   win:{'1m':300,'3m':300,'5m':300,'15m':300,'30m':300,'1h':300,'4h':300,'12h':300,'1d':300},   // candles used for the read
   need:{'1m':100,'3m':100,'5m':90,'15m':80,'30m':70,'1h':60,'4h':50,'12h':45,'1d':40},    // fewer candles than this: the timeframe is reported as "not enough history", never guessed
-  hold:{'1m':90,'3m':120,'5m':180,'15m':360,'30m':720,'1h':1440,'4h':2880,'12h':5760,'1d':10080},   // minutes a trade may stay open before the time exit
-  cool:{'3m':900,'5m':1200,'15m':2700,'30m':5400,'1h':10800,'4h':21600,'12h':43200,'1d':86400}, // seconds before the same coin + side can signal again on the same timeframe (1m shares the momentum scanner's)
+  hold:{'1m':90,'3m':120,'5m':180,'15m':360,'30m':720,'1h':960,'4h':1440,'12h':2160,'1d':2880},   // minutes a trade may stay open before the time exit — 1h/4h/12h/1d were re-capped 2026-12-09 (were 1440/2880/5760/10080 = 24h/48h/96h/7d: a pumped-and-dumped coin's move was long over but the "signal" sat open for up to a week, and Registry.why() keeps blocking any FRESH signal on that same symbol+dir+tf for as long as it stays open — so stale winners clogged the feed while real new setups on the same coins silently never appeared). Kept the same shape (longer timeframe = proportionally more room) and left 1m–30m untouched since those were never the complaint.
+  cool:{'3m':900,'5m':1200,'15m':2700,'30m':5400,'1h':7200,'4h':10800,'12h':16200,'1d':21600}, // seconds before the same coin + side can signal again on the same timeframe (1m shares the momentum scanner's) — scaled down with hold above, same ~1/8 ratio the original table used
   engMin:{'1m':.6,'3m':.6,'5m':.6,'15m':.6,'30m':.6,'1h':.6,'4h':.6,'12h':.6,'1d':.6},
   maxAge:2,                                                              // default; slower timeframes use TFSIG.age
   age:{'12h':1,'1d':1},                                                  // a 12-hour or daily setup must be on the candle that just closed or the one before it                                                              // the setup must have formed within the last N candles of that timeframe
@@ -9598,15 +9604,15 @@ function storyRow(s){
 /* THE COMPACT CARD of the live feed: identity line + three short lines (model · evidence · the engine's take).  Everything else is on the full card (sigFull), opened by clicking the card. */
 function sigCard(s){
   const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, t=s.trade, test=s.src==='test', px=r.last||s.px, lr=liveR(s,r), b=cardBrief(s);
-  const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'');
+  const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, recent=t.state!=='CLOSED'&&nowSec()-s.t<600, aging=t.state==='OPEN'&&t.maxBars>0&&t.bars/t.maxBars>=.8, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
   const Rv0=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null, Rv=Rv0!=null&&isFinite(Rv0)?Rv0:null;
   const st=t.state==='PENDING'?'waiting for the next candle open':t.state==='OPEN'?'open'+(t.hit[0]?' · TP1 reached':'')+(t.hit[1]?' · TP2 reached':''):String(t.outcome||'closed').toLowerCase();
-  const badges=test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
+  const badges=(recent?'<span class="badge new-sig" title="issued in the last 10 minutes">● NEW</span>':'')+(aging?'<span class="badge aging-sig" title="open a while — nearing this timeframe\'s time-based exit">● AGING</span>':'')+(test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
     (sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+
     (s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+
     (s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — open the signal for the details">CLASS B</span>':'')+
     (isTopSetup(s)?'<span class="badge top" title="Top setup: a complete setup story (80+), every confirmation present (class A) and a unified quality of at least 55. A pointer to where to look first — not a promise.">★ TOP</span>':'')+
-    '<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">'+esc(s.grade||'C')+'</span>';
+    '<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">'+esc(s.grade||'C')+'</span>');
   return '<div class="signal-card compact '+cls+'" data-id="'+esc(s.id)+'" role="button" tabindex="0" aria-label="Open the full signal"><div class="cc-top"><span class="nm" data-sym="'+esc(s.sym)+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+badges+
     '<span class="cc-px" title="'+esc(st)+'">'+(Rv!=null?'<b class="'+(Rv>=0?'up':'dn')+'">'+(Rv>=0?'+':'')+Rv.toFixed(2)+'R</b> · ':'')+pf(px)+' · '+ago(nowSec()-s.t)+'</span></div>'+
     '<div class="cc-model">'+esc(b.model)+'</div>'+(b.ev.length?'<div class="cc-ev">'+b.ev.map(esc).join(' · ')+'</div>':'')+(b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+'</div>';
@@ -9614,11 +9620,11 @@ function sigCard(s){
 /* THE FULL CARD: every number, level, evidence line, gate and lifecycle event of a signal — shown in the detail view */
 function sigFull(s){
   const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, p=s.plan, t=s.trade, lr=liveR(s,r), test=s.src==='test', f=s.facts||{}, sz=sizeOf(s);
-  const ex=r.ev&&!test?(L?r.ev.up.stage===5:r.ev.dn.stage===5):false, fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, px=r.last||s.px;
+  const ex=r.ev&&!test?(L?r.ev.up.stage===5:r.ev.dn.stage===5):false, fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, recent=t.state!=='CLOSED'&&nowSec()-s.t<600, aging=t.state==='OPEN'&&t.maxBars>0&&t.bars/t.maxBars>=.8, px=r.last||s.px;
   const state=t.state==='PENDING'?'WAITING FOR NEXT CANDLE OPEN':t.state==='OPEN'?'OPEN'+(t.hit[0]?' · TP1 ✔':'')+(t.hit[1]?' TP2 ✔':'')+(t.hit[0]&&!t.hit[1]?' · stop at break-even':''):t.outcome;
   const Rv=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null;
   const tp=p.tps.map((x,i)=>'<div class="level'+(t.hit[i]?' hit':'')+'"><label>TP'+(i+1)+' · '+x.r.toFixed(1)+'R'+(t.hit[i]?' ✔':'')+'</label><b class="up">'+pf(x.p)+'</b></div>').join('');
-  const cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'');
+  const cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
   const why=(s.why||[]).slice(0,3).map(w=>'<li><b>'+esc(w.name)+':</b> '+esc(w.txt)+'</li>').join('');
   const ev=s.events||[];
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
@@ -10487,7 +10493,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v28 · 2026-12-08';
+const APP_BUILD='v29 · 2026-12-09';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
