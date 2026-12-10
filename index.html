@@ -5700,8 +5700,8 @@ const PRIO={
   loserMin:-5            /* LOSER: down at least this many % in 24 h */
 };
 
-/* Binance markets only (futures perpetuals and spot-only coins); Bybit-only listings stay in the general tier */
-const prioPool=(recs,o)=>recs.filter(r=>r&&r.venue!=='B'&&!r.stale&&r.q24>=o.minQ&&isFinite(r.chg24));
+/* every liquid market — futures, spot-only coins, AND Bybit-only listings (2026-12-10 fix: Bybit-only coins used to be barred here from ever becoming a GAINER, a VOLUME leader or a MOVER (POST_PUMP/HOT/LOSER) no matter how hard they moved — they still got scanned, just at generic low priority via the tail patrol — which is exactly the shape of "a coin pumps 50% and the engine never says a word about it". Bybit's own ticker feed (bybitTickers/applyBybitTickers) already keeps q24/chg24 current for these records the same way as Binance's, so ranking them on equal terms is safe) */
+const prioPool=(recs,o)=>recs.filter(r=>r&&!r.stale&&r.q24>=o.minQ&&isFinite(r.chg24));
 
 /* the two numbers behind POST_PUMP: how high the pump went and how much of it is gone (null when the coin is not a post-pump coin) */
 function postPumpInfo(r,o){
@@ -8640,11 +8640,11 @@ function tryConfirm(rec,dir,again){
   /* the higher-timeframe picture is fetched for candidates; when it is not fresh the signal waits for it (once) instead of being issued blind */
   if(!htfFresh(rec)&&!again&&Date.now()-(rec.htfTry||0)>60000){ rec.htfTry=Date.now(); DIAG.htfDefer++; fetchHtf(rec).then(()=>tryConfirm(rec,dir,true),()=>tryConfirm(rec,dir,true)); return; }
   const hc=htfCheck(h,dir);
-  if(hc.conflict&&SET.htfBlock){ DIAG.htfBlock++; suppress(rec,dir,sc,'higher-timeframe conflict — '+hc.txt); return; }
+  if(hc.conflict&&SET.htfBlock){ DIAG.htfBlock++; if(SET.audit!==false){ try{ auditAdd(()=>makeSignal(rec.sym,ev,dir,g,bars,L,ctx,pk),rec,dir,'1m','htf',hc.txt); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,'higher-timeframe conflict — '+hc.txt); return; }
   /* final conviction with the higher-timeframe picture now known: a preset that needs a conviction tier is enforced on THIS number, not on the one computed before the timeframes were loaded */
-  { const ll=SET.gainFirst!==false&&SET.precision!==false?lateLongOk(rec,dir,hc.align):{ok:true}; if(!ll.ok){ DIAG.lateBlock=(DIAG.lateBlock||0)+1; suppress(rec,dir,sc,ll.txt); return; } }
+  { const ll=SET.gainFirst!==false&&SET.precision!==false?lateLongOk(rec,dir,hc.align):{ok:true}; if(!ll.ok){ DIAG.lateBlock=(DIAG.lateBlock||0)+1; if(SET.audit!==false){ try{ auditAdd(()=>makeSignal(rec.sym,ev,dir,g,bars,L,ctx,pk),rec,dir,'1m','late',ll.txt); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,ll.txt); return; } }
   const fa=advFor(ev,dir,ctx,hc,bars[L].c);
-  if(P.advTier&&fa&&TIER_RANK[fa.tier]<TIER_RANK[P.advTier]){ DIAG.tierBlock=(DIAG.tierBlock||0)+1; suppress(rec,dir,sc,'conviction is '+tierName(fa.tier)+' once the higher timeframes are included (this preset needs '+tierName(P.advTier)+')'); return; }
+  if(P.advTier&&fa&&TIER_RANK[fa.tier]<TIER_RANK[P.advTier]){ DIAG.tierBlock=(DIAG.tierBlock||0)+1; if(SET.audit!==false){ try{ auditAdd(()=>makeSignal(rec.sym,ev,dir,g,bars,L,ctx,pk),rec,dir,'1m','tier','conviction '+fa.tier); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,'conviction is '+tierName(fa.tier)+' once the higher timeframes are included (this preset needs '+tierName(P.advTier)+')'); return; }
   const sig=makeSignal(rec.sym,ev,dir,g,bars,L,ctx,pk); sig.src='live'; sig.venue=rec.venue; sig.exch=rec.venue==='B'?'BYBIT':'BINANCE'; if(rec.noFlow) sig.noFlow=true; sig.htfTag=hc.align; sig.htf=hc; sig.prio=prioTag(rec,dir);
   if(fa){ sig.adv=advSummary(fa); sig.conv=fa.tier; }
   { const cx=contestHit(sig); if(cx){ DIAG.contest=(DIAG.contest||0)+1; if(SET.audit!==false){ try{ auditAdd(sig,rec,dir,sig.tf||'1m','contest',cx.short); }catch(e){ ERR++; MK.lastErr=e; } } suppress(rec,dir,sc,cx.txt); return; } }
@@ -9799,6 +9799,22 @@ function runSelfTest(){
   T('Signal feed: audit is consistent',()=>{ const a=feedAudit(); return {ok:a.ok,detail:a.n+' signals, '+a.active+' active'}; });
   T('Live data: candles are in time order and internally consistent (high ≥ open/close ≥ low, no NaN)',()=>{ let n=0,bad=0,first=''; MK.syms.forEach(r=>{ if(!r.hist) return; const A=r.bars; for(let i=0;i<A.length;i++){ const b=A[i]; n++; const e=1e-12*Math.abs(b.c)+1e-12; const ok=fin(b.o)&&fin(b.h)&&fin(b.l)&&fin(b.c)&&fin(b.v)&&b.h>=Math.max(b.o,b.c)-e&&b.l<=Math.min(b.o,b.c)+e&&b.v>=0&&(i===0||b.t>A[i-1].t); if(!ok){ bad++; if(!first) first=r.sym+' @'+b.t; } } }); return {ok:bad===0&&n>0,detail:n.toLocaleString()+' candles checked'+(bad?', '+bad+' bad (first: '+first+')':'')}; });
   T('Live data: exchange clock offset is below 5 minutes',()=>({ok:Math.abs(MK.offset)<300000,detail:MK.offset+' ms'}));
+  T('Audit: the 1-minute htf/late/tier suppressions open a real shadow trade, dedupe, and resolve exactly like the 5 already-wired reasons (2026-12-10 fix)',()=>{
+    const save={open:AUDIT.open,done:AUDIT.done,seq:AUDIT.seq,added:AUDIT.added,deduped:AUDIT.deduped,dropped:AUDIT.dropped};
+    try{
+      AUDIT.open=[]; AUDIT.done=[];
+      const mkev=()=>({up:{score:60,fams:3,stage:3,label:'t',fam:{},ev:{},pen:[]},dn:{score:60,fams:3,stage:3,label:'t',fam:{},ev:{},pen:[]},M:{tier:'GOOD',rv5:1,rv1:1,acc:0,s1:.2,B:0,up:{bs5:.5,dN5:0,ret5:0,ret15:0,ret60:0,z15:0},dn:{bs5:.5,dN5:0,ret5:0,ret15:0,ret60:0,z15:0}},man:{risk:10,level:'LOW',flags:[]},deep:null});
+      const plan=(e,sl)=>({sl,tps:[1.6,2.6,4.2].map(r=>({p:e+r*Math.abs(e-sl),r,src:'x'})),entry:{mid:e},risk:Math.abs(e-sl),riskPct:1,atr:Math.abs(e-sl),liq10:0,liq25:0,room:9,roomSrc:''});
+      const bars=[{t:1000,o:100,h:100,l:100,c:100}], g={verdict:null,gates:[{ok:true,txt:'ok'}],plan:plan(100,99)}, sym='AUDTESTUSDT';
+      const a1=auditAdd(()=>makeSignal(sym,mkev(),1,g,bars,0,{},'BALANCED'),{sym,cat:'crypto'},1,'1m','htf','test');
+      const dedupN=AUDIT.deduped, a2=auditAdd(()=>makeSignal(sym,mkev(),1,g,bars,0,{},'BALANCED'),{sym,cat:'crypto'},1,'1m','htf','test again');
+      const o=AUDIT.open[0];
+      [{t:1060,o:100,h:100.2,l:99.8,c:100},{t:1120,o:100,h:101.8,l:99.9,c:101.7},{t:1180,o:101.7,h:102.8,l:101.6,c:102.7},{t:1240,o:102.7,h:104.3,l:102.5,c:104.2}].forEach(b=>auditStep(sym,b));
+      const done=AUDIT.done.find(d=>d.sym===sym&&d.grp==='htf');
+      return {ok:a1===true&&a2===false&&AUDIT.deduped===dedupN+1&&!!o&&o.tr.sl===99&&!AUDIT.open.length&&!!done&&done.outcome==='WIN'&&AUDIT_GROUPS.htf&&AUDIT_GROUPS.late&&AUDIT_GROUPS.tier,
+        detail:'opened '+a1+' · deduped '+!a2+' · resolved '+(done&&done.outcome)};
+    } finally { AUDIT.open=save.open; AUDIT.done=save.done; AUDIT.seq=save.seq; AUDIT.added=save.added; AUDIT.deduped=save.deduped; AUDIT.dropped=save.dropped; }
+  });
   return out;
 }
 function renderSelfTest(){
@@ -10493,7 +10509,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v29 · 2026-12-09';
+const APP_BUILD='v31 · 2026-12-10';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
