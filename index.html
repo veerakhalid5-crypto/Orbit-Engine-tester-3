@@ -324,6 +324,10 @@ body{background:
 @media(max-width:600px){.top .tag.build{display:inline-block;font-size:9px;padding:3px 7px}.top h1{font-size:13.5px}}
 /* sticky detail header: solid, so the table rows scrolling under it never show through */
 .sheet .hd{background:#06080A;border-bottom:1px solid #1a2a3d;box-shadow:0 6px 14px -8px #000}
+/* the chart-timeframe segment grew from 2 buttons to 6 (1m/5m/3m/15m/1h/4h); on a phone-width screen the header now wraps onto two lines
+   instead of squeezing the coin name or clipping the later buttons — the segment itself already wraps internally (see .seg), this just
+   lets the header row do the same */
+@media(max-width:600px){.sheet .hd{flex-wrap:wrap}}
 
 /* ================= v26 — layout and motion (additive: nothing above is removed) =================
    Rules: only transform and opacity are animated (the GPU does it, the page thread stays free for scanning);
@@ -5119,7 +5123,7 @@ function makeSignal(sym,ev,dir,g,bars,L,ctx,presetKey){
   return {sym,dir,t:bars[L].t+60,px:bars[L].c,preset:presetKey||null,score:ENGM?Math.round(etop.strength*100):sc.score,fams:ENGM?eg.n:sc.fams,stage:sc.stage,label:ENGM?etop.setup:sc.label,
     mode:ENGM?'ENGINE':'MOMENTUM',tf:ENGM?(PRESETS[presetKey].tf||'5m'):'1m',eng:etop?engineSummary(etop):null,engN:eg?eg.n:0,engines:eg?eg.hits.slice(0,6).map(engineSummary):[],
     etype:ENGM?etop.setup:et.etype,etags:ENGM?[etop.setup].concat(et.etags.filter(x=>x!==et.etype&&x!=='Early Entry'&&x!=='Confirmed Entry')).concat(['Engine '+etop.id]):et.etags,sess:sessionOf(bars[L].t+60),regime:regimeOf(ev),grade:ENGM?engGrade(etop.strength,advS&&advS.tier):gradeOf(sc.score,sc.fams),fund:ctx&&fin(ctx.fund)?ctx.fund:null,htfTag:'UNKNOWN',
-    plan:{sl:p.sl,tps:p.tps.map(x=>({p:x.p,r:x.r,src:x.src})),entry:p.entry,risk:p.risk,riskPct:p.riskPct,atr:p.atr,liq10:p.liq10,liq25:p.liq25,room:p.room,roomSrc:p.roomSrc},
+    plan:{sl:p.sl,tps:p.tps.map(x=>({p:x.p,r:x.r,src:x.src})),entry:p.entry,risk:p.risk,riskPct:p.riskPct,atr:p.atr,liq10:p.liq10,liq25:p.liq25,room:p.room,roomSrc:p.roomSrc,tac:p.tac,pend:p.pend,trap:p.trap},
     verdict:g.verdict?g.verdict.rows:null,why:lines,against:weak,pen:sc.pen,man:{risk:ev.man.risk,level:ev.man.level,flags:ev.man.flags.map(f=>f.txt)},gates:g.gates.map(x=>({ok:x.ok,txt:x.txt})),known,
     top:topFamilies(sc,2).map(x=>x.k),cond:BTC_COND(ctx&&ctx.btc15),tier:M.tier,
     facts:{rv5:M.rv5,rv1:M.rv1,acc:M.acc,bs5:S.bs5,dN5:S.dN5,ret5:S.ret5,ret15:S.ret15,ret60:S.ret60,z15:S.z15,s1:M.s1,B:M.B},
@@ -8174,6 +8178,16 @@ async function fetchTfNative(rec,id){
   else{ const F=rec.venue==='F'; bars=(await jget((F?NET.fapi+'/fapi/v1/klines':NET.spot+'/api/v3/klines')+'?symbol='+rec.sym+'&interval='+id+'&limit='+n,rec.venue,2,1)).map(parseKline); }
   if(!bars.length) return false; prev[id]={at:Date.now(),s:nowSec(),bars}; return true;
 }
+/* the coin detail chart's higher-timeframe buttons (15m/1h/4h/…): most candidates already have this downloaded by tfTick's own background loop,
+   but a clicked coin outside that priority set (or on a timeframe the user hasn't switched on in Settings) may not — so the chart asks for it
+   itself, once, the same way tfTick does (same 20s per-timeframe cooldown, so an on-demand click never outraces or duplicates the background job).
+   Read-only and best-effort: on failure it simply retries next time the cooldown clears, same as the background loader would. */
+function ensureTfLoaded(rec,tf){
+  if(TFSIG.native.indexOf(tf)<0||(rec.htfRaw&&rec.htfRaw[tf])||rec._cvFetch===tf) return;
+  const tr=rec.tfTry||(rec.tfTry={}); if(Date.now()-(tr[tf]||0)<20000) return;
+  rec._cvFetch=tf; tr[tf]=Date.now();
+  fetchTfNative(rec,tf).catch(()=>{}).finally(()=>{ if(rec._cvFetch===tf) rec._cvFetch=null; if(UI.sel===rec.sym) renderDetail(); });
+}
 /* a candle counts as finished only if it had already closed WHEN it was downloaded: the newest row of a download is the candle still forming, and that snapshot stays incomplete forever */
 const newestFinished=(bars,id,nowS,rawS)=>{ const sec=TFSIG.sec[id], ref=rawS!=null?Math.min(nowS,rawS):nowS; for(let i=bars.length-1;i>=0;i--) if(bars[i].t+sec<=ref+1) return bars[i].t; return 0; };
 let tfBusy=false;
@@ -9815,6 +9829,40 @@ function runSelfTest(){
         detail:'opened '+a1+' · deduped '+!a2+' · resolved '+(done&&done.outcome)};
     } finally { AUDIT.open=save.open; AUDIT.done=save.done; AUDIT.seq=save.seq; AUDIT.added=save.added; AUDIT.deduped=save.deduped; AUDIT.dropped=save.dropped; }
   });
+  T('Chart: the 3m/15m/1h/4h buttons source candles the same way the rest of the app already treats each timeframe (2026-12-11 fix)',()=>{
+    const bars=[]; for(let i=0;i<60;i++){ const t=1000+i*60,o=100+i*.1,c=o+.05; bars.push({t,o,h:c+.1,l:o-.1,c,v:1,q:10,n:1,V:5,Q:5}); }
+    const rec={bars}, got5=chartBarsFor(rec,5), want5=aggBars(bars,bars.length-1,5).slice(-90);
+    const got3=chartBarsFor(rec,'3m'), want3=tfBars1m(bars,bars.length-1,'3m').slice(-120);
+    const recEmpty={bars,htfRaw:{}}, gotEmptyNative=chartBarsFor(recEmpty,'4h');
+    const now=5000000, sec=14400, closed=[]; for(let i=0;i<20;i++){ const t=now-((20-i)*sec),o=1+i*.01,c=o+.005; closed.push({t,o,h:c+.01,l:o-.01,c,v:1,q:1,n:1,V:1,Q:1}); }
+    const recNative={bars,htfRaw:{'4h':{at:Date.now(),s:now,bars:closed}}}, gotNative=chartBarsFor(recNative,'4h'), wantNative=tfCandlesFor(recNative,'4h').slice(-150);
+    const gotFallback=chartBarsFor(rec,'bogus'), wantFallback=bars.slice(-120).slice(), eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+    return {ok:eq(got5,want5)&&eq(got3,want3)&&Array.isArray(gotEmptyNative)&&gotEmptyNative.length===0&&eq(gotNative,wantNative)&&gotNative.length>0&&eq(gotFallback,wantFallback),
+      detail:'5m ok · 3m ok · native-empty '+gotEmptyNative.length+' · native-cached '+gotNative.length+' candles · fallback ok'};
+  });
+  T('Chart: on-demand higher-timeframe loading only fires for native timeframes, skips what is already cached, and respects the same 20s cooldown tfTick uses — never a surprise network call from just opening the chart (2026-12-11 fix)',()=>{
+    const r1={sym:'ST1',htfRaw:{}}; ensureTfLoaded(r1,1); ensureTfLoaded(r1,5); ensureTfLoaded(r1,'3m');
+    const noFetchForChartTfs=!r1._cvFetch&&!r1.tfTry;
+    const r2={sym:'ST2',htfRaw:{'4h':{at:Date.now(),s:nowSec(),bars:[]}}}; ensureTfLoaded(r2,'4h');
+    const skipsAlreadyCached=!r2._cvFetch;
+    const r3={sym:'ST3',htfRaw:{},tfTry:{'4h':Date.now()}}; ensureTfLoaded(r3,'4h');
+    const respectsCooldown=!r3._cvFetch;
+    return {ok:noFetchForChartTfs&&skipsAlreadyCached&&respectsCooldown,
+      detail:'1m/5m/3m untouched: '+noFetchForChartTfs+' · cached skipped: '+skipsAlreadyCached+' · cooldown respected: '+respectsCooldown};
+  });
+  T('Signal plan: a pending raid, a resolved trap and a tactical stop survive into sig.plan — so the raid-wait gate, the raid-trap note and the tactical-stop quality penalty (all of which read sig.plan AFTER the signal is built) can see them again (2026-12-11 fix)',()=>{
+    const mkEv=()=>({up:{score:60,fams:3,stage:3,label:'t',fam:{},ev:{},pen:[]},dn:{score:60,fams:3,stage:3,label:'t',fam:{},ev:{},pen:[]},M:{tier:'GOOD',rv5:1,rv1:1,acc:0,s1:.2,B:0,up:{bs5:.5,dN5:0,ret5:0,ret15:0,ret60:0,z15:0},dn:{bs5:.5,dN5:0,ret5:0,ret15:0,ret60:0,z15:0}},man:{risk:10,level:'LOW',flags:[]},deep:null});
+    const PEND={pool:'sell-side liquidity below 98.40',p:98.4,st:'unswept',atr:1.6}, TRAP={wick:97.9,lvl:98.1,age:3,txt:'buy-side liquidity swept 3 candles ago',from:99,to:98.2}, TAC={sl:95,risk:5,atr:5,kind:'atr'};
+    const plan={sl:99,tps:[{p:101.6,r:1.6,src:'x'},{p:102.6,r:2.6,src:'x'},{p:104.2,r:4.2,src:'x'}],entry:{mid:100},risk:1,riskPct:1,atr:1,liq10:0,liq25:0,room:9,roomSrc:'',dir:1,px:100,tooWide:false,hunt:null,pend:PEND,trap:TRAP,tac:TAC};
+    const bars=[{t:1000,o:100,h:100,l:100,c:100}], g={verdict:null,gates:[{ok:true,txt:'ok'}],plan}, eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+    const sig=makeSignal('PLANTESTUSDT',mkEv(),1,g,bars,0,{},'BALANCED');
+    const planOk=eq(sig.plan.pend,PEND)&&eq(sig.plan.trap,TRAP)&&eq(sig.plan.tac,TAC);
+    const pe=sig.plan&&sig.plan.pend, trp=sig.plan&&sig.plan.trap;                        /* the exact read tryConfirm / tryConfirmTf0 do right after makeSignal */
+    const planPlain={sl:99,tps:plan.tps,entry:{mid:100},risk:1,riskPct:1,atr:1,liq10:0,liq25:0,room:9,roomSrc:'',dir:1,px:100,tooWide:false,hunt:null,pend:null,trap:null,tac:null};
+    const sigPlain=makeSignal('PLAINTESTUSDT',mkEv(),1,{verdict:null,gates:[{ok:true,txt:'ok'}],plan:planPlain},bars,0,{},'BALANCED');
+    return {ok:planOk&&!!pe&&!!trp&&!sigPlain.plan.pend&&!sigPlain.plan.trap&&!sigPlain.plan.tac,
+      detail:'plan fields carried through: '+planOk+' · raid-wait sees it: '+!!pe+' · raid-trap note sees it: '+!!trp+' · an ordinary setup stays null: '+(!sigPlain.plan.pend&&!sigPlain.plan.trap&&!sigPlain.plan.tac)};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -9876,13 +9924,22 @@ function renderCoverage(){
    COIN DETAIL · CHART · RESULTS · BACK-TEST UI · BOOT
    ================================================================ */
 /* ---------------- chart (canvas, no external library) ---------------- */
+/* which candles the detail chart draws for a given button: 1m/5m exactly as before; 3m from the same 1-minute buffer (tfBars1m, the same
+   helper 1m/3m/5m scanning already uses); the higher timeframes from the downloaded native candles via tfCandlesFor — the same source the
+   scanner and the MARKET READ panel already trust, so the chart never shows a candle the rest of the app would call still-forming. */
+function chartBarsFor(rec,tf){
+  if(tf===5) return aggBars(rec.bars,rec.bars.length-1,5).slice(-90);
+  if(tf==='3m') return tfBars1m(rec.bars,rec.bars.length-1,'3m').slice(-120);
+  if(TFSIG.native.indexOf(tf)>=0) return (tfCandlesFor(rec,tf)||[]).slice(-150);
+  return rec.bars.slice(-120).slice();                                   /* 1m, and any unrecognised value, falls back to the chart's original default */
+}
 function drawChart(cv,rec,tf,ov){
-  if(!cv||!rec||!rec.bars.length) return; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
+  if(!cv||!rec||!rec.bars.length) return 'noData'; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
   const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600, H=Math.round(Math.min(400,Math.max(250,W*.52)));
   cv.style.height=H+'px'; cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
-  let bars=tf===5?aggBars(rec.bars,rec.bars.length-1,5).slice(-90):rec.bars.slice(-120).slice();
+  let bars=chartBarsFor(rec,tf);
   if(tf===1&&rec.live&&rec.live.m===Math.floor(nowMs()/60000)) bars=bars.concat([{t:rec.live.m*60,o:rec.live.o,h:rec.live.h,l:rec.live.l,c:rec.live.c,q:0,Q:0}]);
-  const n=bars.length; if(n<2) return;
+  const n=bars.length; if(n<2){ g.clearRect(0,0,W,H); return 'thin'; }
   const padR=64, padT=10, padB=18, ph=Math.round(H*.74), vh=H-ph-padB, cw=(W-padR)/n;
   let hi=-Infinity,lo=Infinity,vmax=0; bars.forEach(b=>{ if(b.h>hi) hi=b.h; if(b.l<lo) lo=b.l; if(b.q>vmax) vmax=b.q; });
   (ov||[]).forEach(o=>{ if(o.p>lo*.9&&o.p<hi*1.1&&o.fit){ hi=Math.max(hi,o.p); lo=Math.min(lo,o.p); } });
@@ -9901,6 +9958,7 @@ function drawChart(cv,rec,tf,ov){
       g.globalAlpha=.9; g.fillStyle='#0A0F16'; g.fillRect(x,y-8,tw,14); g.globalAlpha=1; g.fillStyle=o.c; g.fillText(t,x+4,y-1); }); }
   g.fillStyle='#8B96A5'; g.font='10px ui-monospace,Menlo,monospace';
   for(let k=0;k<5;k++){ const i=Math.floor((n-1)*k/4); g.fillText(hhmm(bars[i].t),Math.min(X(i)-14,W-padR-34),H-7); }
+  return null;
 }
 /* every overlay carries a layer name; the layer chips under the chart switch them on and off */
 const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['vp','Volume profile'],['levels','Levels & liquidity']];
@@ -9923,10 +9981,10 @@ function chartOverlays(rec,sig){
 /* ---------------- coin detail sheet ---------------- */
 function openDetail(sym,sigId){
   const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
-  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button></div></div><canvas id="dtCv"></canvas><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
+  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
   $('dtLayers').innerHTML=CHART_LAYERS.map(([k,n])=>'<button class="chip'+(UI.layers[k]?' on':'')+'" data-l="'+k+'">'+n+'</button>').join('');
   $('dtLayers').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.l; UI.layers[k]=UI.layers[k]?0:1; b.classList.toggle('on',!!UI.layers[k]); renderDetail(); };
-  $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ UI.selTf=+b.dataset.v; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
+  $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; UI.selTf=(v==='1'||v==='5')?+v:v; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
   r.deepWanted=true; renderDetail(); deepTick();
 }
 function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
@@ -10012,7 +10070,9 @@ function renderDetail(){
   $('dtName').textContent=symName(r)+'/USDT'; $('dtPx').innerHTML=pf(px)+' <span class="'+(r.chg24>=0?'up':'dn')+'" style="font-size:13px">'+pc(r.chg24,1)+'</span>';
   $('dtSub').textContent=venueName(r.venue)+' · 24h volume '+money(r.q24)+(r.ageDays!=null&&r.ageDays<90?' · listed '+Math.floor(r.ageDays)+' days ago':'')+(r.stale?' · STALE DATA':'');
   const pick=UI.selSig&&REG.sigs.find(s=>s.id===UI.selSig&&s.sym===r.sym), sig=pick||REG.sigs.filter(s=>s.sym===r.sym&&s.trade.state!=='CLOSED').sort((a,b)=>b.t-a.t)[0];
-  drawChart($('dtCv'),r,UI.selTf,chartOverlays(r,sig));
+  ensureTfLoaded(r,UI.selTf);
+  const cvStat=drawChart($('dtCv'),r,UI.selTf,chartOverlays(r,sig));
+  const cvNote=$('dtCvNote'); if(cvNote){ if(cvStat==='thin'){ const nat=TFSIG.native.indexOf(UI.selTf)>=0, nm=typeof UI.selTf==='string'?(TFSIG.label[UI.selTf]||UI.selTf):(UI.selTf===5?'5-minute':'1-minute'); cvNote.style.display=''; cvNote.textContent='Not enough '+nm+' candle history for this coin yet'+(nat?' — it fills in by itself once downloaded.':'.'); } else{ cvNote.style.display='none'; cvNote.textContent=''; } }
   if(!e){ setHTML('dtBody','<div class="empty">'+(r.hist?'Analysing…':'Loading history for this coin…')+'</div>'); return; }
   let h=''; if(sig) h+=sigFull(sig);
   const L=e.up.score>=e.dn.score;
@@ -10509,7 +10569,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v31 · 2026-12-10';
+const APP_BUILD='v33 · 2026-12-11';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
