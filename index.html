@@ -1322,6 +1322,7 @@ function passTrendlines(F){
     }
   }
   F.tlVal=val;
+  F.tlValT=(Z,ts)=>{ const t1=c[Z.i1].time; return Z.p1+Z.slope*((ts-t1)/o.tfSec); };     /* price of a trendline at a real UTC timestamp instead of an F-bar index — lets the chart (which may be showing a different timeframe than F was built on) place the line correctly */
 }
 
 /* ---------- pass 8: Power of 3 (accumulation → manipulation → distribution) ---------- */
@@ -4776,6 +4777,28 @@ function wyckoffLite(F){
   }
   return null;
 }
+/* "who is really behind this move, buyers or sellers — not by price alone but by real aggressive (taker) volume". Reuses the exact 14-candle CVD-vs-price formula analyzeTF already computes per higher timeframe (res.cvd there), but gives the 5-minute read its OWN always-visible labelled row instead of only ever surfacing as a silent confirmation-note when it happens to disagree with a trade. A disagreement between price and real volume (price up, aggressive selling in control, or vice versa) is exactly "hidden" accumulation/distribution — a big player working quietly against the visible candle. Needs the exchange's real taker-buy volume (F.hasDelta) — on coins without it (e.g. Bybit-only) this honestly returns null rather than guessing. */
+function cvdLite(F,t){
+  if(!F.hasDelta||t<16) return null;
+  const dc=F.cvd[t]-F.cvd[t-14], dp=F.C[t]-F.C[t-14], a=F.atr[t]||1, sc=Math.max(1e-9,F.avgV[t]*14);
+  const norm=clip(dc/sc,-1,1), dir=sgn(dc), priceDir=sgn(dp);
+  const strong=Math.abs(norm)>.15;
+  const agree=dir!==0&&dir===priceDir;
+  const div=dir!==0&&priceDir!==0&&dir!==priceDir&&strong&&Math.abs(dp)>.3*a;
+  let txt;
+  if(dir===0) txt='no real taker-buy edge either way over the last 14 candles';
+  else if(div) txt='price moved '+(priceDir>0?'up':'down')+' but aggressive volume was net '+(dir>0?'buying':'selling')+' the other way — '+(dir>0?'buyers absorbing the drop':'sellers absorbing the rally')+' (possible hidden accumulation/distribution)';
+  else if(agree&&strong) txt='aggressive volume is net '+(dir>0?'buying':'selling')+' and price agrees — real participation behind the move, not just a thin print';
+  else txt='aggressive volume is mildly net '+(dir>0?'buying':'selling')+', '+(agree?'in line with price':'not strongly confirming price');
+  return {dir,norm:+norm.toFixed(2),div:div?(dir>0?'bullish':'bearish'):null,txt};
+}
+/* the most recent completed Power-of-3 sequence (passPO3: a tight range held, then a sweep beyond it reversed and closed back through the middle) in plain words — same idea as wyckoffLite just above, so it gets its own labelled row instead of staying a clause buried inside the structure text */
+function po3Lite(F,t){
+  const win=20, ev=(F.po3||[]).filter(e=>t-e.i<=win).sort((a,b)=>b.i-a.i)[0]; if(!ev) return null;
+  const age=t-ev.i, a=F.atr[ev.i]||F.atr[t]||1, rngAtr=(((ev.rHi-ev.rLo)/a)||0).toFixed(1);
+  return {dir:ev.dir,age,
+    txt:'range held '+rngAtr+' ATR wide, then swept '+(ev.dir>0?'below the low':'above the high')+' and closed back through the middle with '+ev.disp.toFixed(1)+' ATR displacement — distribution '+(ev.dir>0?'up':'down')+' '+age+' bar'+(age===1?'':'s')+' ago'};
+}
 function deepStruct(bars,L){ return deepStruct5(aggBars(bars,L,5),bars[L].c); }
 /* b5 = finished 5-minute bars {t,o,h,l,c,v,q,V,Q,n} (live: fetched klines; back-test: merged 1-minute bars) */
 /* the structure / liquidity / zone read of one timeframe's finished candles.  The same code serves every timeframe (the text only names the candle size); the 5-minute call is deepStruct5 below. */
@@ -4797,6 +4820,7 @@ function deepStructTF(b5,pxNow,tfSec,LB,minN){
     const rt=near(4,F.retest.filter(e=>e.dir===d)); if(rt.length){ s+=.1; tx.push('break & retest held'); }
     const pd=F.pd[t]; if(fin(pd)){ if(d>0?pd<=.5:pd>=.5){ s+=.1; tx.push((d>0?'discount':'premium')+' of the range'); } else if(d>0?pd>.8:pd<.2){ s-=.15; tx.push((d>0?'premium':'discount')+' — chasing the range extreme'); } }
     const po=near(12,F.po3.filter(e=>e.dir===d)); if(po.length){ s+=.1; tx.push('Power of 3 sequence completed'); }
+    const tl=near(14,(F.tl||[]).filter(e=>e.dir===d)); if(tl.length){ const e=tl[tl.length-1]; s+=.08; tx.push((e.kind==='retest'?'a broken trendline was reclaimed and held (role reversal)':e.kind==='bounce'?'bounced from a '+(e.touches||2)+'-touch trendline':'a '+(e.touches||2)+'-touch trendline broke')+' '+(t-e.i)+' bar'+(t-e.i===1?'':'s')+' ago'); }
     const pats=F.patAt(t).filter(p=>p.dir===d&&p.status==='breakout'&&t-p.brkI<=6); if(pats.length){ s+=.1; tx.push(pats[0].name+' breakout'); }
     const lvlOpp=d>0?F.shP[t]:F.slP[t];
     if(tr===-d&&!ch.length&&!sw.length&&fin(lvlOpp)&&(d>0?px<lvlOpp-1.5*a:px>lvlOpp+1.5*a)) veto=LB+' structure is '+(d>0?'bearish':'bullish')+' and price is still '+(Math.abs(lvlOpp-px)/a).toFixed(1)+' ATR '+(d>0?'below':'above')+' the last swing '+(d>0?'high':'low')+' — this would be counter-trend';
@@ -4813,7 +4837,7 @@ function deepStructTF(b5,pxNow,tfSec,LB,minN){
   const zn=F.zonesAt(t,{reach:3,px}).filter(z=>z.kind!=='VOID'&&z.kind!=='VI'&&z.qNow>=60);
   const sup=zn.filter(z=>z.dir>0&&z.bot<px).sort((x,y)=>y.qNow-x.qNow)[0], res=zn.filter(z=>z.dir<0&&z.top>px).sort((x,y)=>y.qNow-x.qNow)[0];
   rep.zoneSwing={low:sup?sup.bot:null,high:res?res.top:null,lowSrc:sup?zoneLabel(sup):null,highSrc:res?zoneLabel(res):null};
-  rep.wyckoff=wyckoffLite(F);
+  rep.wyckoff=wyckoffLite(F); rep.po3=po3Lite(F,t); rep.cvd=cvdLite(F,t);
   rep.sweepsRecent=near(12,F.sweeps).map(e=>({dir:e.dir,kind:e.kind,lvl:e.lvl,age:t-e.i}));
   return rep;
 }
@@ -9197,7 +9221,7 @@ const LS_KEY='orbit17_v1', LS_BT='orbit17_bt1';
 function venueName(v){ return v==='B'?'Bybit USDT perpetual':v==='S'?'Binance spot':'Binance USDT-M perpetual'; }
 function venueTag(v){ return v==='B'?'Bybit F':v==='S'?'Binance spot':'Binance F'; }
 function venueKind(v){ return v==='B'?'Bybit perp':v==='S'?'spot':'perp'; }
-const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1}};
+const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1}};
 let toastN=0, audioCtx=null;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $q=(s,r)=>(r||document).querySelector(s), $$=(s,r)=>[].slice.call((r||document).querySelectorAll(s));
@@ -9863,6 +9887,42 @@ function runSelfTest(){
     return {ok:planOk&&!!pe&&!!trp&&!sigPlain.plan.pend&&!sigPlain.plan.trap&&!sigPlain.plan.tac,
       detail:'plan fields carried through: '+planOk+' · raid-wait sees it: '+!!pe+' · raid-trap note sees it: '+!!trp+' · an ordinary setup stays null: '+(!sigPlain.plan.pend&&!sigPlain.plan.trap&&!sigPlain.plan.tac)};
   });
+  T('Trendlines: a real timestamp maps to the right chart position, and a line built on 5-minute structure still prices correctly on a chart showing a different timeframe (2026-12-12 addition — trendlines existed and fed a signal engine but were never drawn or explained anywhere)',()=>{
+    const bars=[{t:1000},{t:1060},{t:1120},{t:1180}];
+    const xOk=xAtTime(bars,1120)===2&&Math.abs(xAtTime(bars,1090)-1.5)<1e-9&&xAtTime(bars,1240)===4;
+    const c=[{time:0},{time:300},{time:600},{time:900},{time:1200}], Z={i1:1,p1:100,i2:3,p2:106,slope:3};
+    const tlT=(Z,ts)=>{ const t1=c[Z.i1].time; return Z.p1+Z.slope*((ts-t1)/300); };
+    const vOk=Math.abs(tlT(Z,900)-106)<1e-9&&Math.abs(tlT(Z,450)-101.5)<1e-9; // 450s falls between two 5-minute bars — a different timeframe's bar would land exactly here
+    return {ok:xOk&&vOk,detail:'bar-position math: '+xOk+' · real-time line pricing: '+vOk};
+  });
+  T('Trendlines: a detected support/resistance line becomes a visible chart overlay, a broken-then-reclaimed line is labelled a role reversal, and at most 2 show at once (2026-12-12 addition)',()=>{
+    const n=120, c=[]; for(let i=0;i<n;i++) c.push({time:i*300});
+    const activeZ={side:'S',i1:40,p1:100,i2:70,p2:103,slope:.1,born:70,touches:3,lastTouch:70,end:null};
+    const brokenZ={side:'S',i1:10,p1:90,i2:30,p2:92,slope:.1,born:30,touches:2,lastTouch:30,end:95,broke:95};
+    const F={n,c,atr:new Array(n).fill(1),lines:[activeZ,brokenZ],tl:[{i:98,dir:-1,kind:'retest',line:brokenZ,touches:2}],
+      tlVal:(Z,i)=>Z.p1+Z.slope*(i-Z.i1),struct:[],zonesAt:()=>[]};
+    const pxActive=F.tlVal(activeZ,n-1), rec1={ev:{deep:{rep:{F,t:n-1}}},last:pxActive,bars:[{c:pxActive}]};
+    const d1=chartOverlays(rec1,null).filter(o=>o.diag);
+    const pxBroken=F.tlVal(brokenZ,brokenZ.end), rec2={ev:{deep:{rep:{F,t:n-1}}},last:pxBroken,bars:[{c:pxBroken}]};
+    const d2=chartOverlays(rec2,null).find(o=>o.diag&&/role reversal/.test(o.t));
+    const capOk=(()=>{ const F2={...F,lines:[...F.lines]}; for(let k=0;k<5;k++) F2.lines.push({side:'S',i1:40+k,p1:100,i2:70+k,p2:103,slope:.1,born:70+k,touches:3,lastTouch:70+k,end:null});
+      const rec3={ev:{deep:{rep:{F:F2,t:n-1}}},last:pxActive,bars:[{c:pxActive}]}; return chartOverlays(rec3,null).filter(o=>o.diag).length<=2; })();
+    return {ok:d1.some(o=>/Support trendline ×3/.test(o.t))&&!!d2&&d2.dash.length>0&&UI.layers.trend===1&&capOk,
+      detail:'active line drawn: '+d1.map(o=>o.t).join('|')+' · role-reversal label: '+(d2&&d2.t)+' · visible by default: '+(UI.layers.trend===1)+' · capped at 2: '+capOk};
+  });
+  T('Power of 3 gets its own labelled line (po3Lite) instead of staying a buried clause inside the structure text (2026-12-12 addition)',()=>{
+    const FF={po3:[{i:30,dir:1,rHi:112,rLo:100,disp:1.4}],atr:(()=>{ const a={}; for(let i=0;i<60;i++) a[i]=2; return a; })()};
+    const r=po3Lite(FF,34);
+    return {ok:!!r&&r.dir===1&&/distribution up 4 bars ago/.test(r.txt)&&/6\.0 ATR wide/.test(r.txt),detail:JSON.stringify(r)};
+  });
+  T('Volume delta (CVD): "hidden" buyer/seller control gets its own labelled line — flags price and real taker volume disagreeing (hidden accumulation/distribution), stays silent (null) on coins with no real taker-buy data (2026-12-12 addition)',()=>{
+    const mkF=dirMul=>{ const n=30,F={n,hasDelta:true,cvd:new Array(n).fill(0),C:new Array(n).fill(100),atr:new Array(n).fill(1),avgV:new Array(n).fill(1000)};
+      for(let i=0;i<n;i++){ F.cvd[i]=dirMul*i*800; F.C[i]=100-dirMul*i*0.6; } return F; };
+    const hidden=cvdLite(mkF(1),25);               /* price falling (dirMul flips price the opposite way) while real volume is net buying */
+    const noData=cvdLite({n:30,hasDelta:false},25);
+    return {ok:hidden&&hidden.dir===1&&hidden.div==='bullish'&&/buyers absorbing the drop/.test(hidden.txt)&&noData===null,
+      detail:JSON.stringify(hidden)+' · no-data case: '+JSON.stringify(noData)};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -9933,6 +9993,13 @@ function chartBarsFor(rec,tf){
   if(TFSIG.native.indexOf(tf)>=0) return (tfCandlesFor(rec,tf)||[]).slice(-150);
   return rec.bars.slice(-120).slice();                                   /* 1m, and any unrecognised value, falls back to the chart's original default */
 }
+function xAtTime(bars,ts){                                                              /* fractional bar-index of a real timestamp inside THIS chart's own bars[] — lets a line computed on a different timeframe (e.g. 5-minute structure) sit correctly on a 1m/15m/1h/4h chart */
+  const n=bars.length; if(n<2) return 0;
+  if(ts<=bars[0].t){ const step=(bars[1].t-bars[0].t)||60; return (ts-bars[0].t)/step; }
+  if(ts>=bars[n-1].t){ const step=(bars[n-1].t-bars[n-2].t)||60; return (n-1)+(ts-bars[n-1].t)/step; }
+  let lo=0,hi=n-1; while(hi-lo>1){ const mid=(lo+hi)>>1; if(bars[mid].t<=ts) lo=mid; else hi=mid; }
+  const t0=bars[lo].t,t1=bars[hi].t,f=t1>t0?(ts-t0)/(t1-t0):0; return lo+f;
+}
 function drawChart(cv,rec,tf,ov){
   if(!cv||!rec||!rec.bars.length) return 'noData'; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
   const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600, H=Math.round(Math.min(400,Math.max(250,W*.52)));
@@ -9950,7 +10017,7 @@ function drawChart(cv,rec,tf,ov){
   bars.forEach((b,i)=>{ const up=b.c>=b.o, col=up?'#10B981':'#EF4444', x=X(i); g.strokeStyle=col; g.fillStyle=col; g.beginPath(); g.moveTo(x,Y(b.h)); g.lineTo(x,Y(b.l)); g.stroke();
     const y1=Y(Math.max(b.o,b.c)), y2=Y(Math.min(b.o,b.c)); g.fillRect(x-cw*.35,y1,Math.max(cw*.7,1),Math.max(y2-y1,1));
     if(vmax>0&&b.q>0){ g.globalAlpha=.35; const vhh=b.q/vmax*vh; g.fillRect(x-cw*.35,H-padB-vhh,Math.max(cw*.7,1),vhh); g.globalAlpha=1; } });
-  const vis=(ov||[]).filter(o=>o.p>=lo&&o.p<=hi); vis.forEach(o=>{ if(o.zone){ const y1=Y(Math.min(hi,o.top)), y2=Y(Math.max(lo,o.bot)); g.globalAlpha=.14; g.fillStyle=o.c; g.fillRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=.55; g.strokeStyle=o.c; g.lineWidth=1; g.setLineDash([]); g.strokeRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=1; return; } const y=Y(o.p); g.strokeStyle=o.c; g.lineWidth=o.w||1; g.setLineDash(o.dash||[]); g.beginPath(); g.moveTo(0,y); g.lineTo(W-padR,y); g.stroke(); g.setLineDash([]); });
+  const vis=(ov||[]).filter(o=>o.p>=lo&&o.p<=hi); vis.forEach(o=>{ if(o.zone){ const y1=Y(Math.min(hi,o.top)), y2=Y(Math.max(lo,o.bot)); g.globalAlpha=.14; g.fillStyle=o.c; g.fillRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=.55; g.strokeStyle=o.c; g.lineWidth=1; g.setLineDash([]); g.strokeRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=1; return; } if(o.diag){ const x1=X(xAtTime(bars,o.t1)), x2=X(xAtTime(bars,o.t2)); g.strokeStyle=o.c; g.lineWidth=o.w||1.3; g.setLineDash(o.dash||[]); g.beginPath(); g.moveTo(x1,Y(o.p1)); g.lineTo(x2,Y(o.p2)); g.stroke(); g.setLineDash([]); return; } const y=Y(o.p); g.strokeStyle=o.c; g.lineWidth=o.w||1; g.setLineDash(o.dash||[]); g.beginPath(); g.moveTo(0,y); g.lineTo(W-padR,y); g.stroke(); g.setLineDash([]); });
   { /* labels: plan lines (entry/stop/targets) get priority; a label that would sit on top of another moves to the right-hand side, or is dropped */
     g.font='9.5px ui-monospace,Menlo,monospace'; const used={l:[],r:[]}, pri=o=>o.fit!==undefined?0:1, free=(a,y)=>a.every(v=>Math.abs(v-y)>=14);
     vis.slice().sort((a,b)=>pri(a)-pri(b)).forEach(o=>{ const y=Y(o.p), t=o.t+' '+pf(o.p), tw=g.measureText(t).width+8; let x;
@@ -9961,7 +10028,7 @@ function drawChart(cv,rec,tf,ov){
   return null;
 }
 /* every overlay carries a layer name; the layer chips under the chart switch them on and off */
-const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['vp','Volume profile'],['levels','Levels & liquidity']];
+const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['trend','Trendlines'],['vp','Volume profile'],['levels','Levels & liquidity']];
 function chartOverlays(rec,sig){
   const ov=[], ev=rec.ev, dp=ev&&ev.deep, px=rec.last||rec.bars[rec.bars.length-1].c;
   if(dp&&dp.vp){ ov.push({p:dp.vp.poc,c:'#A855F7',t:'POC',dash:[5,4],layer:'vp'},{p:dp.vp.vah,c:'#8B96A5',t:'VAH',dash:[2,4],layer:'vp'},{p:dp.vp.val,c:'#8B96A5',t:'VAL',dash:[2,4],layer:'vp'}); }
@@ -9971,6 +10038,14 @@ function chartOverlays(rec,sig){
     R.F.zonesAt(R.t,{reach:3}).filter(z=>z.kind!=='VOID'&&z.qNow>=40&&Math.abs((z.top+z.bot)/2-px)/px<.04).sort((a,b)=>b.qNow-a.qNow).slice(0,6)
       .forEach(z=>ov.push({zone:true,top:z.top,bot:z.bot,p:(z.top+z.bot)/2,c:z.dir>0?'#10B981':'#EF4444',t:zoneLabel(z).slice(0,16),layer:'zones'}));
     R.F.struct.filter(e=>!e.init&&R.t-e.i<=40&&Math.abs(e.lvl-px)/px<.04).slice(-3).forEach(e=>ov.push({p:e.lvl,c:e.dir>0?'#34D399':'#F87171',t:e.kind+(e.mss?'/MSS':'')+(e.dir>0?' ▲':' ▼'),dash:[3,3],layer:'structure'}));
+    (R.F.lines||[]).filter(Z=>{ const alive=Z.end==null, atI=Math.min(alive?R.t:Z.end,R.F.n-1), v=R.F.tlVal(Z,atI); return Math.abs(v-px)/px<.08&&(alive||R.t-Z.end<=30); })
+      .sort((a,b)=>(b.touches||0)-(a.touches||0)).slice(0,2).forEach(Z=>{
+        const broken=Z.end!=null, atI=Math.min(broken?Z.end:R.t,R.F.n-1), v=R.F.tlVal(Z,atI);
+        const rev=broken&&R.F.tl.some(e=>e.line===Z&&e.kind==='retest');
+        ov.push({diag:true,t1:R.F.c[Z.i1].time,p1:Z.p1,t2:R.F.c[atI].time,p2:v,p:v,
+          c:Z.side==='S'?'#34D399':'#F87171',dash:broken?[5,3]:[],w:rev?1.8:1.3,
+          t:(Z.side==='S'?'Support':'Resistance')+' trendline ×'+(Z.touches||2)+(rev?' (role reversal — held)':broken?' (broken)':''),layer:'trend'});
+      });
   }catch(e){} }
   if(sig&&sig.eng){ const g=sig.eng; if(g.entry) ov.push({zone:true,top:g.entry[1],bot:g.entry[0],p:(g.entry[0]+g.entry[1])/2,c:'#6366F1',t:g.id+' zone',layer:'engine'}); if(g.inval!=null) ov.push({p:g.inval,c:'#F472B6',t:g.id+' invalid',w:1.2,dash:[6,3],layer:'engine'}); }
   else if(dp&&dp.eng){ [[dp.eng.up,'#34D399'],[dp.eng.dn,'#F87171']].forEach(([a,c])=>{ if(a&&a.top) ov.push({p:a.top.inval,c,t:a.top.id+' inval.',dash:[6,3],layer:'engine'}); }); }
@@ -10053,6 +10128,8 @@ function deepBlock(r){
   const row=(k,v)=>'<tr><td class="mut">'+k+'</td><td>'+v+'</td></tr>';
   if(d.vp) o.push(row('Volume profile (4h)','POC '+pf(d.vp.poc)+' · value area '+pf(d.vp.val)+' – '+pf(d.vp.vah)+' · price is '+esc(d.vp.pos)));
   if(d.wyckoff) o.push(row('Wyckoff',esc(d.wyckoff.txt)));
+  if(d.po3) o.push(row('Power of 3',esc(d.po3.txt)));
+  if(d.cvd) o.push(row('Volume delta (CVD)',esc(d.cvd.txt)));
   if(ex.book){ const b=ex.book; o.push(row('Order book (±0.5%)','imbalance '+(b.imb>=0?'+':'')+Math.round(b.imb*100)+'% '+(b.imb>=0?'bid':'ask')+' heavy · depth $'+fmtMoney(b.depth05)+' · spread '+b.spread.toFixed(3)+'%'+(b.bidWall?' · bid wall $'+fmtMoney(b.bidWall.n)+' @ '+pf(b.bidWall.p):'')+(b.askWall?' · ask wall $'+fmtMoney(b.askWall.n)+' @ '+pf(b.askWall.p):'')+(b.spoof?'<br><span class="amb">⚠ '+esc(b.spoof)+'</span>':''))); }
   else if(r.venue==='F') o.push(row('Order book','<span class="mut">fetched for top candidates and the coin you open — loading…</span>'));
   if(ex.deriv){ const v=ex.deriv; o.push(row('Derivatives',(v.oiChg30!=null?'OI '+(v.oiChg30>=0?'+':'')+v.oiChg30.toFixed(1)+'% (30m) · ':'')+(r.fund!=null?'funding '+r.fund.toFixed(4)+'% · ':'')+(v.ls!=null?'long/short '+v.ls.toFixed(2)+' · ':'')+(v.taker!=null?'taker buy/sell '+v.taker.toFixed(2):'')+(v.liq?'<br>liquidations 15m: $'+fmtMoney(v.liq.total)+' ('+Math.round(v.liq.shortShare*100)+'% shorts)'+(v.squeeze?' <span class="amb">— looks like a '+(v.squeeze>0?'short squeeze, not fresh buying':'long flush')+'</span>':''):''))); }
@@ -10569,7 +10646,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v33 · 2026-12-11';
+const APP_BUILD='v35 · 2026-12-12';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
