@@ -409,6 +409,7 @@ body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!importan
       <button class="tab on" data-tab="sigs"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg><span class="tl">Live Signals</span><span class="ts">SIGNALS</span><span class="bd" id="bdSigs" hidden></span></button>
       <button class="tab" data-tab="radar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/></svg><span class="tl">Radar</span><span class="ts">RADAR</span></button>
       <button class="tab" data-tab="opps"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg><span class="tl">Opportunities</span><span class="ts">SCAN</span><span class="bd" id="bdOpps" hidden></span></button>
+      <button class="tab" data-tab="learn"><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5c0 1.6-.8 2.7-1.7 3.8-.7.8-1.3 1.6-1.3 2.7v1H10v-1c0-1.1-.6-1.9-1.3-2.7C7.8 9.7 7 8.6 7 7a5 5 0 0 1 5-5zM9.5 17h5M10 20h4"/></svg><span class="tl">Self-Learning</span><span class="ts">LEARN</span></button>
       <button class="tab" data-tab="gain"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg><span class="tl">Gainers</span><span class="ts">GAINERS</span><span class="bd" id="bdGain" hidden></span></button>
       <button class="tab" data-tab="spot"><svg viewBox="0 0 24 24"><path d="M12 3v18M6 8h9a3 3 0 0 1 0 6H8M8 14h8a3 3 0 0 1 0 6H6"/></svg><span class="tl">Spot Outlook</span><span class="ts">SPOT</span></button>
       <button class="tab" data-tab="mkts"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="tl">Markets</span><span class="ts">MARKETS</span></button>
@@ -479,6 +480,10 @@ body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!importan
           <input class="ctl" id="qSearch" placeholder="Search coin…" style="width:140px"><select class="ctl" id="selVenue"><option value="">All markets</option><option value="F">Perpetuals</option><option value="S">Spot only</option><option value="B">Bybit only</option></select><select class="ctl" id="selTier"><option value="">Any liquidity</option><option value="GOOD">Good+ only</option><option value="THIN">Thin+ only</option></select></div>
         <div class="panel" id="radarEngPanel"><div class="ph"><h2>SETUPS FORMING · ENGINE RADAR</h2><span class="sub" id="radarEngSub"></span></div><div class="tfchips" id="radarTf" style="padding:8px 14px 0"></div><div class="list" id="radarEng"></div></div>
         <div class="panel"><div class="ph"><h2 id="oppTitle">STRONGEST EMERGING OPPORTUNITIES</h2><span class="sub" id="oppSub"></span></div><div class="list" id="oppList"></div></div>
+      </section>
+      <section id="v-learn" hidden>
+        <div class="warn info" id="learnWarn"></div>
+        <div id="learnBody"></div>
       </section>
       <section id="v-gain" hidden>
         <div class="warn info" id="gainWarn"></div>
@@ -4505,10 +4510,17 @@ function makePlan(dir,bars,L,M,atr5,levels,swing,ov,hunt){
   /* STOP-HUNT PROTECTION: a stop that sits ON a significant, not-yet-raided liquidity pool is the obvious place for the raid wick to go — it is moved to just beyond the pool (the usual raid depth × the coin's hunt multiplier:
      deeper on thin coins).  The risk grows, so the quantity shrinks (size = risk ÷ distance) and the reward multiples shrink with it — the gates below see the REAL stop. */
   let hunted=null;
-  if(hunt&&hunt.mode!=='wait'&&hunt.led&&hunt.led.a>0){ const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above;
-    const hit=(side||[]).filter(P=>P.sig&&P.st!=='swept'&&Math.abs(P.p-sl)<=LIQ.stopAt*la&&((dir>0&&P.p<px)||(dir<0&&P.p>px))).sort((x,y)=>Math.abs(x.p-sl)-Math.abs(y.p-sl))[0];
-    if(hit){ const safe=dir>0?hit.p-(LIQ.raid+.05)*la*hunt.mul:hit.p+(LIQ.raid+.05)*la*hunt.mul;
-      if(dir>0?safe<sl:safe>sl){ hunted={from:sl,to:safe,pool:hit.txt,st:hit.st,mul:hunt.mul}; sl=safe; risk=(px-sl)*dir; } } }
+  if(hunt&&hunt.mode!=='wait'&&hunt.led&&hunt.led.a>0){                                        /* STACKED pools: real order flow often layers several pools close together (equal lows + a round number + a swing low) — jumping past only the nearest one can still leave the stop sitting on the next.  Walk the chain (capped at 4 steps; a longer chain means the idea is simply too late and the tooWide check below correctly rejects it). */
+    const la=hunt.led.a, side=dir>0?hunt.led.below:hunt.led.above, used=new Set(); const sl0=sl; let steps=0,lastHit=null;
+    for(let guard=0;guard<4;guard++){
+      const hit=(side||[]).filter(P=>P.sig&&P.st!=='swept'&&!used.has(P)&&Math.abs(P.p-sl)<=LIQ.stopAt*la&&((dir>0&&P.p<px)||(dir<0&&P.p>px))).sort((x,y)=>Math.abs(x.p-sl)-Math.abs(y.p-sl))[0];
+      if(!hit) break;
+      const safe=dir>0?hit.p-(LIQ.raid+.05)*la*hunt.mul:hit.p+(LIQ.raid+.05)*la*hunt.mul;
+      if(dir>0?!(safe<sl):!(safe>sl)) break;
+      used.add(hit); sl=safe; risk=(px-sl)*dir; steps++; lastHit=hit;
+    }
+    if(steps) hunted={from:sl0,to:sl,pool:lastHit.txt,st:lastHit.st,mul:hunt.mul,stack:steps};
+  }
   /* RAID FIRST (hunt mode 'wait'): instead of pushing the stop far away (a raid that goes further still hits it), the trade waits until the raid has happened.
      pend  = a significant liquidity pool that is NOT yet raided sits inside the stop range (or within a third of an ATR beyond it): the market is drawn to it first — the plan is flagged and the signal is held until the pool is taken.
      trap  = a significant raid IN THE TRADE'S DIRECTION happened in the last 12 candles (stops below the lows for a long): the manipulation is done, and the stop goes beyond its wick (+ a buffer), the one place the same hunters have no reason to return to. */
@@ -4611,7 +4623,7 @@ function gateSignal(ev,dir,bars,L,ctx,deep,o){
   }else if(o.advTier) add(false,'Institutional confluence could not be evaluated (not enough 5-minute history)');
   let hunt=null; try{ const F=ctx&&ctx.hunt&&deep&&deep.rep&&deep.rep.F; if(F&&typeof liquidityLedger==='function'){ const led=liquidityLedger(F,F.n-1,bars[L].c); if(led) hunt={led,F,mode:ctx.hunt==='wait'?'wait':'widen',mul:typeof shieldHuntMul==='function'?shieldHuntMul(ctx):1}; } }catch(e){ hunt=null; }
   const plan=makePlan(dir,bars,L,M,deep&&deep.atr5,deep&&deep.levels,deep&&deep.swing,o.indep&&top?{sl:top.inval,tgt:top.tgt,far:!!o.far}:null,hunt);
-  if(plan.hunt) add(true,'Stop placed beyond the liquidity pool it sat on: '+plan.hunt.pool+' ('+plan.hunt.st+') — moved from '+pf(plan.hunt.from)+' to '+pf(plan.hunt.to)+' so the usual raid wick does not take it'+(plan.hunt.mul>1?' (raids run deeper on this kind of coin: ×'+plan.hunt.mul+')':'')+'; the size shrinks to keep the same money at risk',false);
+  if(plan.hunt) add(true,'Stop placed beyond '+(plan.hunt.stack>1?plan.hunt.stack+' stacked liquidity pools (through '+plan.hunt.pool+')':'the liquidity pool it sat on: '+plan.hunt.pool)+' ('+plan.hunt.st+') — moved from '+pf(plan.hunt.from)+' to '+pf(plan.hunt.to)+' so the usual raid wick does not take it'+(plan.hunt.mul>1?' (raids run deeper on this kind of coin: ×'+plan.hunt.mul+')':'')+'; the size shrinks to keep the same money at risk',false);
   if(plan.tac&&!plan.tooWide){ const tx='the level that invalidates this idea ('+pf(plan.tac.sl)+') is '+plan.tac.atr.toFixed(1)+' ATR away — the stop here is the '+(plan.tac.kind==='atr'?'3-ATR stop from price — a late entry':'nearer recent extreme')+' ('+(plan.risk/plan.atr).toFixed(1)+' ATR, '+plan.riskPct.toFixed(2)+'%); a close beyond '+pf(plan.tac.sl)+' is a deeper failure, size for the stop shown';
     add(false,'Stop is tactical: '+tx); g[g.length-1].waive=tx; }
   add(!plan.tooWide,!plan.tooWide?'Stop is logical ('+plan.riskPct.toFixed(2)+'% away, '+(plan.risk/plan.atr).toFixed(1)+' ATR)':'Stop would be '+(plan.risk/plan.atr).toFixed(1)+' ATR away — too wide (late entry)');
@@ -6577,8 +6589,8 @@ if(typeof module!=='undefined') module.exports={SH,SH_PH,SH_TIER_NAME,SH_HUNT_MU
    What the engine does with it (runtime.js): a raid-based signal whose group is proven "against" is held back (audit group "edge"); everything else is untouched.  Switch: SET.edge = 'auto' | 'off'.
    ================================================================ */
 const EDGE={win:12,bar:1,minN:40,hours:72,z:1.645,de:2,warm:40,tfg:{'1m':'s','3m':'s','5m':'s','15m':'m','30m':'m','1h':'h','2h':'h','4h':'h','6h':'h','12h':'h','1d':'h'},
-  types:['raid','rshift','take','bos','choch','base'],
-  txt:{raid:'Liquidity raid → reversal',rshift:'Raid + structure shift → reversal',take:'Breakout through a level → continuation',bos:'Break of structure → continuation',choch:'Change of character → new trend',base:'Any entry (market drift)'},
+  types:['raid','rshift','take','bos','choch','base','amdManip','amdDist'],
+  txt:{raid:'Liquidity raid → reversal',rshift:'Raid + structure shift → reversal',take:'Breakout through a level → continuation',bos:'Break of structure → continuation',choch:'Change of character → new trend',base:'Any entry (market drift)',amdManip:'AMD manipulation (raid, not yet confirmed) → reversal',amdDist:'AMD distribution (displacement confirmed) → continuation'},
   gtxt:{s:'3m · 5m',m:'15m · 30m',h:'1h and slower'},atxt:{w:'with the trend',a:'against the trend',f:'no clear trend'}};
 function edgeNew(){ return {c:{},last:{},dc:{},seen:0,none:0,cnt:0}; }
 const EDGE_ST=edgeNew();
@@ -6621,6 +6633,18 @@ function edgeObserve(S,sym,id,F,nowS){
   for(let i=EDGE.warm;i<=lim;i++){ const t=T(i); if(t<=from||t<lo) continue; score('base',i,1); score('base',i,-1); }       /* the market's own drift: both directions, one candle per race window */
   S.last[pk]=tLim; S.seen++; if(S.seen%200===0) edgePrune(S,nowS); return did;
 }
+/* AMD manipulation / distribution (mi_amd.js) studied the SAME way as a raid: did price move 1 ATR the expected way before 1 ATR the other way?  A parallel, read-only addition that writes into the SAME buckets via the same race/dedup/key primitives as edgeObserve — edgeObserve and edgeEvents themselves are untouched, so the raid/rshift/take/bos/choch/base pipeline carries zero risk from this. One AMD read = one event, at most (the phase's own candle, not a historical backlog), so it is scored directly rather than via edgeEvents(). (2026-12-13 addition) */
+function edgeObserveAmd(S,sym,id,F,amd,nowS){
+  if(!S||!F||!F.n||!F.atr||!amd||!amd.dir) return 0;                                                           /* dir===0 is a plain ACCUMULATION — the side is not known yet, so there is nothing to study */
+  const g=edgeTfg(id), dir=amd.dir, lo=nowS-EDGE.hours*3600, lim=F.n-1-EDGE.win, dt=Math.max(1,(F.c&&F.c[1]&&F.c[0])?F.c[1].time-F.c[0].time:60), gap=EDGE.win*dt;
+  let did=0;
+  const score=(k,i)=>{ if(i==null||i<EDGE.warm||i>lim) return; const t=F.c[i].time; if(t<lo) return;
+    const dk=sym+'|'+id+'|'+k+'|'+dir, lt=S.dc[dk]; if(lt!=null&&t-lt<gap) return;                             /* the same phase read seen again on the next tick is not re-scored */
+    const r=edgeRace(F,i,dir); if(r==null) return; S.dc[dk]=t; if(r<0){ S.none++; return; } edgeAdd(S,edgeKey(k,g,edgeAlign(F,i,dir),dir),t,r); did++; };
+  if(amd.phase==='MANIPULATION'&&amd.manip) score('amdManip',amd.manip.i);
+  else if(amd.phase==='DISTRIBUTION'&&amd.dist) score('amdDist',amd.dist.i);
+  return did;
+}
 function edgePrune(S,nowS){ const h0=Math.floor((nowS-EDGE.hours*3600)/3600); Object.keys(S.c).forEach(k=>{ const L=S.c[k]; Object.keys(L).forEach(h=>{ if(+h<h0) delete L[h]; }); if(!Object.keys(L).length) delete S.c[k]; }); }
 function edgeWilson(w,n,z){ if(!(n>0)) return {lo:0,hi:1}; const p=w/n, z2=z*z, d=1+z2/n, c=(p+z2/(2*n))/d, h=z*Math.sqrt(p*(1-p)/n+z2/(4*n*n))/d; return {lo:Math.max(0,c-h),hi:Math.min(1,c+h)}; }
 /* results of every group that matches q = {k,g?,a?,d?} (an omitted part matches all) inside the time window */
@@ -6661,7 +6685,36 @@ function edgeBoard(S,nowS){
   const base=[1,-1].map(d=>{ const s=edgeSum(S,{k:'base',d},nowS); return Object.assign({d},edgeVerdict(s.w,s.l)); });
   return {rows,detail,base,seen:S.seen,none:S.none,hours:EDGE.hours};
 }
-if(typeof module!=='undefined') module.exports={EDGE,EDGE_ST,edgeNew,edgeKey,edgeTfg,edgeAlign,edgeRace,edgeEvents,edgeObserve,edgePrune,edgeWilson,edgeSum,edgeVerdict,edgeStat,edgeCtx,edgeGate,edgeBoard};
+/* RADAR HISTORY NOTE (2026-12-13): a plain-language, number-backed answer to "what usually happens from here" for a still-DEVELOPING raid-based radar setup — read-only, never gates or changes anything, reuses the exact same measured EDGE study a confirmed signal is already checked against.  Silent (null) when the setup is not raid-based (edgeCtx finds nothing) or when EDGE is switched off. */
+function edgeRadarNote(F,t,dir,id){
+  if(SET.edge==='off'||!F||!F.sweeps) return null;
+  const c=edgeCtx(F,t,dir,id); if(!c) return null;
+  const st=edgeStat(EDGE_ST,{k:c.k,g:c.g,a:c.a,d:c.d},nowSec());
+  const where=EDGE.gtxt[c.g]+(st.q&&st.q.a?' · '+EDGE.atxt[c.a]:'');
+  const what=c.k==='rshift'?'a raid followed by a structure shift':'a liquidity raid';
+  if(st.verdict==='unknown') return {txt:'measured history for '+what+' ('+where+') is still thin — '+st.n+' case'+(st.n===1?'':'s')+' so far, '+EDGE.minN+' needed before a read',ok:false,n:st.n};
+  const pct=Math.round(st.p*100);
+  const read=st.verdict==='works'?'moved the expected way first '+pct+'% of the time — history leans WITH this':
+    st.verdict==='against'?'moved the expected way first only '+pct+'% of the time — history leans AGAINST this':
+    'moved the expected way first '+pct+'% of the time — not clearly better than chance yet';
+  return {txt:'measured on this market: '+what+' ('+where+') '+read+' ('+st.w+' of '+st.n+')',ok:true,n:st.n,p:st.p,verdict:st.verdict};
+}
+/* same idea as edgeRadarNote, read from an AMD (accumulation → manipulation → distribution) phase read instead of a raid — this is what lets a radar row sourced from the AMD engine (status DEVELOPING until DISTRIBUTION) answer "history says what, for THIS kind of structure, on any market" instead of carrying no read at all.  Display-only: never gates or changes which AMD rows appear. (2026-12-13 addition) */
+function edgeRadarNoteAmd(F,amd,id){
+  if(SET.edge==='off'||!F||!amd||!amd.dir) return null;
+  const k=amd.phase==='DISTRIBUTION'?'amdDist':amd.phase==='MANIPULATION'?'amdManip':null; if(!k) return null;
+  const i=k==='amdDist'?(amd.dist&&amd.dist.i):(amd.manip&&amd.manip.i); if(i==null) return null;
+  const g=edgeTfg(id), a=edgeAlign(F,i,amd.dir), st=edgeStat(EDGE_ST,{k,g,a,d:amd.dir},nowSec());
+  const where=EDGE.gtxt[g]+(st.q&&st.q.a?' · '+EDGE.atxt[st.q.a]:'');
+  const what=k==='amdDist'?'an AMD distribution (displacement confirmed)':'an AMD manipulation (raid, not yet confirmed)';
+  if(st.verdict==='unknown') return {txt:'measured history for '+what+' ('+where+') is still thin — '+st.n+' case'+(st.n===1?'':'s')+' so far, '+EDGE.minN+' needed before a read',ok:false,n:st.n};
+  const pct=Math.round(st.p*100);
+  const read=st.verdict==='works'?'moved the expected way first '+pct+'% of the time — history leans WITH this':
+    st.verdict==='against'?'moved the expected way first only '+pct+'% of the time — history leans AGAINST this':
+    'moved the expected way first '+pct+'% of the time — not clearly better than chance yet';
+  return {txt:'measured on this market: '+what+' ('+where+') '+read+' ('+st.w+' of '+st.n+')',ok:true,n:st.n,p:st.p,verdict:st.verdict};
+}
+if(typeof module!=='undefined') module.exports={EDGE,EDGE_ST,edgeNew,edgeKey,edgeTfg,edgeAlign,edgeRace,edgeEvents,edgeObserve,edgeObserveAmd,edgePrune,edgeWilson,edgeSum,edgeVerdict,edgeStat,edgeCtx,edgeGate,edgeRadarNote,edgeRadarNoteAmd,edgeBoard};
 
 /* ===== src/engine/mi_study.js ===== */
 /* ================================================================
@@ -8325,14 +8378,15 @@ function engineRadar(maxN){
         if(REG.sigs.some(s=>s.sym===rec.sym&&s.dir===dir&&s.src==='live'&&s.trade&&s.trade.state!=='CLOSED'&&(s.tf||'1m')===id)) return;
         const wait=d.wait.slice(); let st=d.forming?(stg==='INVALIDATED'?'INVALIDATED':'DEVELOPING'):d.ok?'READY':'DEVELOPING';   /* a forming / invalidated ICT setup (stage) is shown for information and can never be READY */
         if(d.ok){ const lt=rec.bars.length?rec.bars[rec.bars.length-1].t+60:now, why=REG.why(rec.sym,dir,TFSIG.key[id],lt); if(why==='duplicate') return; if(why){ st='DEVELOPING'; wait.push(why==='cooldown'?'the same '+id+' signal was issued a short while ago (cool-down)':'an opposite-side '+id+' signal on this coin is still open'); } else { const sp=SUPP.find(x=>x.sym===rec.sym&&x.dir===dir&&now-x.t<tfShowFor(id)&&x.why.indexOf(id)>=0); if(sp){ st='DEVELOPING'; wait.push(sp.why); } } }
-        const mt=d.top.meta||{}; out.push({tier:rec.tier||3,gainRank:rec.gainRank||0,volRank:rec.volRank||0,chg24:rec.chg24,prio:prioTag(rec,dir),tf:id,sym:rec.sym,dir,id:d.top.id,name:d.top.name,setup:d.top.setup,strength:d.top.strength,n:d.n,age,inval:d.top.inval,status:st,stage:stg,meth:(methodsOfEngine(d.top.id)[0]||{}).name||null,model:mt.model||null,entry:d.top.entry||null,tgt:d.top.tgt||null,exit:mt.exit||null,fit:mt.fit||null,wait:wait.slice(0,3),ev:(d.top.evidence||[])[0]||''});
+        const mt=d.top.meta||{}; out.push({tier:rec.tier||3,gainRank:rec.gainRank||0,volRank:rec.volRank||0,chg24:rec.chg24,prio:prioTag(rec,dir),tf:id,sym:rec.sym,dir,id:d.top.id,name:d.top.name,setup:d.top.setup,strength:d.top.strength,n:d.n,age,inval:d.top.inval,status:st,stage:stg,meth:(methodsOfEngine(d.top.id)[0]||{}).name||null,model:mt.model||null,entry:d.top.entry||null,tgt:d.top.tgt||null,exit:mt.exit||null,fit:mt.fit||null,wait:wait.slice(0,3),ev:(d.top.evidence||[])[0]||'',rp:(sc.deep&&sc.deep.rep)||null});
       });
     });
   });
   /* AMD rows: a market in one of the three phases is listed with what it is waiting for (information only — never a signal by itself) */
   if(SET.amd!=='off') MK.syms.forEach(rec=>{ if(rec.stale||!rec.amd) return; TFSIG.ids.forEach(id=>{ if(SET.tfs&&SET.tfs.indexOf(id)<0) return; const am=rec.amd[id]; if(!am||now-am.at>tfShowFor(id)) return;
     if(am.phase!=='ACCUMULATION'&&REG.sigs.some(s=>s.sym===rec.sym&&s.dir===am.dir&&s.src==='live'&&s.trade&&s.trade.state!=='CLOSED'&&(s.tf||'1m')===id)) return;
-    out.push({tier:rec.tier||3,gainRank:rec.gainRank||0,volRank:rec.volRank||0,chg24:rec.chg24,prio:prioTag(rec,am.dir||1),tf:id,sym:rec.sym,dir:am.dir,id:'AMD',name:'AMD three phases',setup:'AMD · '+({ACCUMULATION:'accumulation (range being built)',MANIPULATION:'manipulation (raid done)',DISTRIBUTION:'distribution (move under way)'})[am.phase],strength:am.q/100,n:1,age:am.age,inval:am.inval,status:am.phase==='DISTRIBUTION'?'DETECTED':'DEVELOPING',stage:am.phase,meth:'Accumulation → Manipulation → Distribution',model:'AMD',entry:null,tgt:am.tgt&&am.tgt.length?am.tgt:null,exit:null,fit:null,amd:true,wait:[am.next],ev:am.parts.slice(0,3).join(' · ')}); }); });
+    const sc0=rec.tfEv&&rec.tfEv[id];
+    out.push({tier:rec.tier||3,gainRank:rec.gainRank||0,volRank:rec.volRank||0,chg24:rec.chg24,prio:prioTag(rec,am.dir||1),tf:id,sym:rec.sym,dir:am.dir,id:'AMD',name:'AMD three phases',setup:'AMD · '+({ACCUMULATION:'accumulation (range being built)',MANIPULATION:'manipulation (raid done)',DISTRIBUTION:'distribution (move under way)'})[am.phase],strength:am.q/100,n:1,age:am.age,inval:am.inval,status:am.phase==='DISTRIBUTION'?'DETECTED':'DEVELOPING',stage:am.phase,meth:'Accumulation → Manipulation → Distribution',model:'AMD',entry:null,tgt:am.tgt&&am.tgt.length?am.tgt:null,exit:null,fit:null,amd:am,wait:[am.next],ev:am.parts.slice(0,3).join(' · '),rp:(sc0&&sc0.deep&&sc0.deep.rep)||null}); }); });
   const rk=x=>x.status==='READY'?0:x.status==='DEVELOPING'?1:2; out.sort((a,b)=>rk(a)-rk(b)||(a.tier-b.tier)||(a.tier===1&&b.tier===1?a.gainRank-b.gainRank:0)||b.strength-a.strength); return out.slice(0,maxN||40);
 }
 /* markets without taker-buy data (Bybit) are judged by the engine-led rules only: that is the one rule-set that does not need order flow */
@@ -8492,7 +8546,8 @@ let GUARDC={at:0,gs:null};
 function guardNow(){ if(SET.guard==='off') return {level:0}; const n=nowSec(); if(GUARDC.gs&&n-GUARDC.at<5) return GUARDC.gs; try{ GUARDC={at:n,gs:guardState(REG.trades('live'),n)}; }catch(e){ ERR++; MK.lastErr=e; GUARDC={at:n,gs:{level:0}}; } return GUARDC.gs; }
 /* AMD — the three phases of every scanned market (mi_amd.js).  amdRead keeps the newest story of each timeframe on the coin (rec.amd[id]); amdJudge holds a signal that runs AGAINST a fresh, strong distribution of its own timeframe
    (group 'amd' in the held-back audit) and adds a note to a signal that goes WITH one.  SET.amd: 'auto' | 'off' */
-function amdRead(rec,id,sc){ if(SET.amd==='off') return; const rp=sc&&sc.deep&&sc.deep.rep; if(!rp||!rp.F) return; const a=amdScan(rp.F,rp.t), box=rec.amd||(rec.amd={}); if(a) box[id]=Object.assign(amdCompact(a,nowSec()),{tfT:sc.t}); else delete box[id]; }
+function amdRead(rec,id,sc){ if(SET.amd==='off') return; const rp=sc&&sc.deep&&sc.deep.rep; if(!rp||!rp.F) return; const a=amdScan(rp.F,rp.t), box=rec.amd||(rec.amd={}); if(a) box[id]=Object.assign(amdCompact(a,nowSec()),{tfT:sc.t}); else delete box[id];
+  try{ if(a&&id!=='1m') edgeObserveAmd(EDGE_ST,rec.sym,id,rp.F,a,nowSec()); }catch(e){ ERR++; MK.lastErr=e; } }           /* the edge study, now also for the AMD phase just read (mi_edge.js) */
 function amdFor(rec,id){ const a=rec&&rec.amd&&rec.amd[id]; return a&&nowSec()-a.at<=Math.max(600,TFSIG.sec[id]*2)?a:null; }
 function amdJudge(rec,id,dir){ if(SET.amd==='off') return {state:'none',txt:'',amd:null}; try{ const a=amdFor(rec,id); if(!a) return {state:'none',txt:'',amd:null}; const v=amdVerdict(a,dir); return {state:v.state,txt:v.txt,amd:a}; }catch(e){ ERR++; MK.lastErr=e; return {state:'none',txt:'',amd:null}; } }
 /* TWO-SIDED MARKET (mi_verdict.js contestCheck): a signal whose direction check shows strong evidence on BOTH sides with no clear lead is not issued; it is followed in the audit (group 'contest').  SET.decide: 'auto' | 'off' */
@@ -9443,6 +9498,7 @@ function radarDetail(x){
   if(x.entry&&x.entry.length>1) ln.push('<b>Entry</b> '+pf(x.entry[0])+' – '+pf(x.entry[1])+(x.inval?' · <b>Stop</b> '+pf(x.inval):'')+(x.tgt&&x.tgt.length?' · <b>Targets</b> '+x.tgt.map(pf).join(' → '):''));
   else if(x.model&&x.inval) ln.push('<b>Stop</b> '+pf(x.inval)+(x.tgt&&x.tgt.length?' · <b>Targets</b> '+x.tgt.map(pf).join(' → '):''));
   if(f){ if(f.why&&f.why.length) ln.push('<b>Why this model</b> '+f.why.map(esc).join(' · ')); if(f.market&&f.market.length) ln.push('<b>Market</b> '+f.market.map(esc).join(' · ')); if(f.also&&f.also.length) ln.push('<b>Also fits</b> '+f.also.map(esc).join(', ')); }
+  try{ if(x.rp&&x.rp.F){ const en=edgeRadarNote(x.rp.F,x.rp.t,x.dir,x.tf); if(en) ln.push('<b>History</b> '+esc(en.txt)); else if(x.amd){ const ea=edgeRadarNoteAmd(x.rp.F,x.amd,x.tf); if(ea) ln.push('<b>History</b> '+esc(ea.txt)); } } }catch(e){}   /* 2026-12-13: what this market's own measured record says usually follows a raid like this (or, for an AMD row, this kind of manipulation/distribution phase) — answers "developing into what?" without waiting for the setup to become a signal */
   return ln.length?'<div class="rdet">'+ln.map(t=>'<small>'+t+'</small>').join('')+'</div>':'';
 }
 function renderEngineRadar(){
@@ -9829,7 +9885,7 @@ function runSelfTest(){
   T('Engines: RSI divergence (E73) is registered in the MOM cluster and wired into the detector list',()=>{ const e=ENG_BY.E73; return {ok:!!e&&e.cluster==='MOM'&&e.kind==='signal'&&_DET.includes(dDivergence)&&ENGINE_ALL.length===73,detail:ENGINE_ALL.length+' engines, E73 '+(e?'present':'MISSING')}; });
   T('Market read: returns nothing for too little history, a phase for enough',()=>{ const none=apexRead(null,10,1)===null; return {ok:none&&typeof marketReads==='function',detail:'null for empty input · '+(recs().filter(r=>marketReads(r).length).length)+' coin(s) have a read now'}; });
   T('Accuracy guard: 3 stops in a row → class B held; a win resets; 5 in a row → pause that ends after 45 minutes',()=>{ const n=1e6, T0=(m,o)=>({state:'CLOSED',tClose:n-m*60,outcome:o,src:'live',closeCode:o==='LOSS'?'STOP_LOSS':'ALL_TARGETS'}); const a=guardState([T0(30,'WIN'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS')],n), b=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n), c=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'LOSS'),T0(3,'LOSS')],n+50*60), d=guardState([T0(30,'LOSS'),T0(20,'LOSS'),T0(10,'LOSS'),T0(5,'WIN')],n); return {ok:a.level===1&&guardBlocks(a,'B')&&!guardBlocks(a,'A')&&b.level===2&&guardBlocks(b,'A')&&c.level===1&&d.level===0,detail:[a.level,b.level,c.level,d.level].join(' / ')}; });
-  T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===6,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});
+  T('Measured edge: a proven failure says fails, a proven success works, a coin flip no clear edge, too few results unknown',()=>{ const S=edgeNew(), now=nowSec(), h=Math.floor(now/3600); S.c['raid|s|a|S']={[h]:[25,75]}; const a=edgeVerdict(25,75), b=edgeVerdict(70,30), c=edgeVerdict(52,48), d=edgeVerdict(10,5), st=edgeStat(S,{k:'raid',g:'s',a:'a',d:-1},now); return {ok:a.verdict==='against'&&b.verdict==='works'&&c.verdict==='unclear'&&d.verdict==='unknown'&&st.verdict==='against'&&EDGE.types.length===8,detail:[a,b,c,d].map(x=>x.verdict).join(' / ')};});                       /* 8, not 6, since the 2026-12-13 amdManip/amdDist addition — this count is a sanity check on EDGE.types itself, not a cap */
   T('No-skill baseline: a target 3 stops away is reached by chance about 25%, one 0.5 stops away about 67%',()=>{ const mk=(r,hit)=>({state:'CLOSED',outcome:hit?'WIN':'LOSS',tpR:[r,2*r,3*r],hit:[hit?1:0,0,0],costR:.1}); const a=noSkill(Array.from({length:40},(_,i)=>mk(3,i<10))), b=noSkill(Array.from({length:40},(_,i)=>mk(.5,i<27))), c=noSkill(Array.from({length:40},(_,i)=>mk(3,i<4))); return {ok:Math.abs(a.base-.25)<1e-9&&Math.abs(b.base-2/3)<1e-9&&a.verdict==='same'&&c.verdict==='below'&&noSkill([]).n===0,detail:Math.round(a.base*100)+'% / '+Math.round(b.base*100)+'% / '+c.verdict}; });
   T('Playbook: needs several proven rules clearly above luck, keeps accuracy first, and an empty or expired playbook raises nothing',()=>{ const r=(k)=>({k,tf:'15m',cond:'',prof:'a',tr:{n:90,mean:.2,win:.6},te:{n:40,mean:.1,win:.6,loss:.3,lo:.02}}); const ok=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:900,luck:1},1), few=playLearn({rules:[r('raid')],tried:900,luck:1},1), lucky=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:9000,luck:9},1); return {ok:ok.ok&&ok.rules.length===3&&!few.ok&&!lucky.ok&&playState(null,0).state==='none'&&playState({at:1,ok:true,rules:[{}]},1+PLAY.ttl+5).state==='expired',detail:ok.rules.length+' rules / '+few.why.slice(0,24)};});
   T('Range scenarios: a consolidation and the close beyond its edge are found and described the same at any price level; a memory that was never built raises nothing',()=>{ const mk=(sc)=>{ let z=777; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; const add=(o,cl,w)=>{ c.push({time:1700000000+c.length*300,open:o,high:Math.max(o,cl)+w,low:Math.min(o,cl)-w,close:cl,volume:100+r()*20}); p=cl; }; for(let i=0;i<70;i++) add(p,p+(r()-.5)*.5*sc,.08*sc); const p0=p; for(let k=0;k<40;k++) add(p,p0+.84*Math.sin(2*Math.PI*(k+1)/12)*sc+(r()-.5)*.1*sc,.08*sc); add(p,p0+1.6*sc,.05*sc); return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), i=A.n-1, ea=scnEventsAt(A,i), eb=scnEventsAt(B2,i); let same=ea.length>0&&ea.length===eb.length&&ea[0].k==='brk'&&ea[0].dir===1; if(same){ const x=scnVec(A,i,ea[0],null), y=scnVec(B2,i,eb[0],null); for(let k=0;k<SCN.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; } const none=scnLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'; return {ok:same&&none,detail:SCN.D+' numbers per scenario'}; });
@@ -9922,6 +9978,62 @@ function runSelfTest(){
     const noData=cvdLite({n:30,hasDelta:false},25);
     return {ok:hidden&&hidden.dir===1&&hidden.div==='bullish'&&/buyers absorbing the drop/.test(hidden.txt)&&noData===null,
       detail:JSON.stringify(hidden)+' · no-data case: '+JSON.stringify(noData)};
+  });
+  T('Stop-hunt protection walks past STACKED liquidity pools, not just the nearest one (2026-12-13 addition — real order flow often layers an equal-low/round-number/swing-low close together; jumping past only the first used to leave the stop sitting on the next)',()=>{
+    const mkBars=lowLoVal=>{ const bars=[]; for(let i=0;i<8;i++) bars.push({t:i*60,o:100,h:100.5,l:100-0.1*i,c:100}); bars[3].l=lowLoVal; return bars; };
+    const bars=mkBars(98.25);                       // recent-extreme stop lands at 98.0 before any hunt check
+    const pool1={p:97.9,sig:true,st:'untouched',txt:'equal lows ×2'}, pool2={p:97.5,sig:true,st:'untouched',txt:'round number 97.5'};
+    const one=makePlan(1,bars,7,{s1:.001},1,[],null,null,{mode:'widen',mul:1,led:{a:1,below:[pool1],above:[]}});
+    const two=makePlan(1,bars,7,{s1:.001},1,[],null,null,{mode:'widen',mul:1,led:{a:1,below:[pool1,pool2],above:[]}});
+    const none=makePlan(1,bars,7,{s1:.001},1,[],null,null,{mode:'widen',mul:1,led:{a:1,below:[],above:[]}});
+    return {ok:one.hunt&&one.hunt.stack===1&&near(one.sl,97.6)&&
+      two.hunt&&two.hunt.stack===2&&near(two.sl,97.2)&&two.sl<pool2.p&&!two.tooWide&&
+      none.hunt===null&&near(none.sl,98.0),
+      detail:'one.sl='+one.sl+' two.sl='+two.sl+' two.stack='+(two.hunt&&two.hunt.stack)+' none.sl='+none.sl};
+  });
+  T('Radar "History" line: a still-Developing raid-based setup gets a measured, number-backed read of what usually follows (2026-12-13 addition — answers "developing into what?" instead of sitting silent); stays honest when the sample is thin, stays silent on non-raid setups',()=>{
+    const save=EDGE_ST.c; EDGE_ST.c={};
+    const Fgood={sweeps:[{i:97,dir:1}],struct:[],trend:{},n:200,atr:new Array(200).fill(1),C:new Array(200).fill(100)};
+    const key='raid|m|f|L', h=Math.floor(nowSec()/3600);
+    EDGE_ST.c[key]={}; EDGE_ST.c[key][h]=[34,6];
+    const good=radarDetail({fit:null,meth:null,entry:null,model:null,inval:null,rp:{F:Fgood,t:100},dir:1,tf:'15m'});
+    EDGE_ST.c={}; EDGE_ST.c[key]={}; EDGE_ST.c[key][h]=[6,4];
+    const thin=radarDetail({fit:null,meth:null,entry:null,model:null,inval:null,rp:{F:Fgood,t:100},dir:1,tf:'15m'});
+    const Fnone={sweeps:[],struct:[],trend:{},n:200,atr:new Array(200).fill(1),C:new Array(200).fill(100)};
+    const none=radarDetail({fit:null,meth:null,entry:null,model:null,inval:null,rp:{F:Fnone,t:100},dir:1,tf:'15m'});
+    EDGE_ST.c=save;
+    return {ok:/History/.test(good)&&/85%/.test(good)&&/34 of 40/.test(good)&&
+      /History/.test(thin)&&/still thin/.test(thin)&&!/%/.test(thin)&&
+      !/History/.test(none),
+      detail:'good='+good+' · thin='+thin+' · none='+none};
+  });
+  T('Self-Learning tab (2026-12-13 addition): sits right after Opportunities in the tab order, and pulls in every self-learning section — Market behaviour, Playbook, Pattern memory, Scenario memory, Held-back audit — by reusing their existing, already-tested output, nothing recomputed or duplicated as new logic',()=>{
+    const order=Object.keys(TITLES);
+    const h=edgeBlock()+playBlock()+memBlock()+scnBlock()+auditBlock();
+    return {ok:order.indexOf('learn')===order.indexOf('opps')+1&&typeof renderLearn==='function'&&
+      /MARKET BEHAVIOUR/.test(h)&&/PLAYBOOK/.test(h)&&/PATTERN MEMORY/.test(h)&&/SCENARIOS/.test(h),
+      detail:'order='+order.join(',')};
+  });
+  T('AMD phases (manipulation / distribution) are now studied by the measured-edge system too, the same way a raid is — a DEVELOPING AMD row on the radar can get its own "History" line instead of none at all (2026-12-13 addition); the two phases are kept in separate buckets, and a plain ACCUMULATION (side not yet known) is correctly never scored',()=>{
+    const save=EDGE_ST.c, saveDc=EDGE_ST.dc; EDGE_ST.c={}; EDGE_ST.dc={};
+    const mkF=(n,bend)=>{ const base=nowSec()-n*60, C=new Array(n).fill(100), H=new Array(n).fill(100.3), L=new Array(n).fill(99.7), atr=new Array(n).fill(1), c=[]; for(let i=0;i<n;i++) c.push({time:base+i*60});
+      for(let i=bend+1;i<n;i++){ C[i]=C[i-1]+0.5; H[i]=C[i]+0.2; L[i]=C[i]-0.2; } return {n,C,H,L,atr,c,trend:null}; };
+    const Fup=mkF(80,50);
+    const manip={phase:'MANIPULATION',dir:1,manip:{i:50},dist:null}, dist={phase:'DISTRIBUTION',dir:1,manip:{i:45},dist:{i:50}}, acc={phase:'ACCUMULATION',dir:0,manip:null,dist:null};
+    const d1=edgeObserveAmd(EDGE_ST,'ZUSDT','15m',Fup,manip,nowSec());           /* a win, recorded under amdManip */
+    const d2=edgeObserveAmd(EDGE_ST,'ZUSDT','15m',Fup,acc,nowSec());             /* no direction yet — must stay silent */
+    const d3=edgeObserveAmd(EDGE_ST,'WUSDT','15m',Fup,dist,nowSec());            /* a win, recorded under amdDist, a DIFFERENT bucket */
+    const manipN=edgeSum(EDGE_ST,{k:'amdManip'},nowSec()), distN=edgeSum(EDGE_ST,{k:'amdDist'},nowSec());
+    EDGE_ST.c['amdManip|m|f|L']={}; EDGE_ST.c['amdManip|m|f|L'][Math.floor(nowSec()/3600)]=[32,8];
+    const note=edgeRadarNoteAmd(Fup,{phase:'MANIPULATION',dir:1,manip:{i:50}},'15m');
+    const none=edgeRadarNoteAmd(Fup,acc,'15m');
+    const row=radarDetail({fit:null,meth:null,entry:null,model:null,inval:null,rp:{F:Fup,t:100},dir:1,tf:'15m',amd:{phase:'MANIPULATION',dir:1,manip:{i:50},dist:null},wait:[],setup:'',id:'AMD',name:'AMD',n:1,age:0,status:'DEVELOPING',stage:'MANIPULATION'});
+    EDGE_ST.c=save; EDGE_ST.dc=saveDc;
+    return {ok:d1===1&&d2===0&&d3===1&&manipN.n===1&&distN.n===1&&
+      EDGE.types.indexOf('amdManip')>=0&&EDGE.types.indexOf('amdDist')>=0&&
+      note&&note.ok&&/AMD manipulation/.test(note.txt)&&/80%/.test(note.txt)&&
+      none===null&&/History/.test(row)&&/AMD manipulation/.test(row),
+      detail:'d1='+d1+' d2='+d2+' d3='+d3+' manipN='+manipN.n+' distN='+distN.n+' note='+(note&&note.txt)};
   });
   return out;
 }
@@ -10309,7 +10421,7 @@ function playLine(){
 }
 const PBUI={running:false,prog:''};
 async function learnUI(){
-  if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); renderScenario(); } if(UI.tab==='perf') renderPerf(); };
+  if(PBUI.running||PLAYC.learning) return; PBUI.running=true; PBUI.prog='starting…'; const rer=()=>{ if(UI.tab==='bt'){ renderStudy(); renderMemory(); renderScenario(); } if(UI.tab==='perf') renderPerf(); if(UI.tab==='learn') renderLearn(); };
   rer(); if(UI.tab==='sigs') renderSignals(); const r=await playLearnRun(t=>{ PBUI.prog=t; ['stProg','pbProg','llTxt'].forEach(id=>{ const e=$(id); if(e) e.textContent=t; }); });
   PBUI.running=false; PBUI.prog=r.ok?'':r.error; rer(); if(UI.tab==='sigs') renderSignals();
 }
@@ -10499,6 +10611,14 @@ function renderPerf(){
   h+='<div class="panel"><div class="ph"><h2>CONFIDENCE CALIBRATION</h2></div><div class="pb">'+calTable()+'</div></div>';
   setHTML('perfBody',h); setTimeout(()=>drawEquity($('eqCv'),acc.curve),0);
 }
+/* SELF-LEARNING (2026-12-13): one dedicated home for every system that studies real history and writes its own rules — Playbook, Pattern Memory, Scenario Memory, the EDGE study, and the held-back audit.
+   Pure presentation — calls the exact same, already-measured functions Performance and the Lab already use; nothing here is computed specially for this tab, and nothing is removed from where it already was. */
+function renderLearn(){
+  $('learnWarn').innerHTML='<b>What this page is.</b> Everything below is the engine studying its own real trading history and writing its own rules from it — not a hand-coded assumption. Every number is <u>measured</u> on real candles, with the sample size shown; nothing here is a promise, and a system stays silent rather than guess when it has not seen enough cases yet.';
+  let h=edgeBlock()+playBlock()+memBlock()+scnBlock();
+  h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
+  setHTML('learnBody',h);
+}
 let BTrun=false;
 function renderBT(){
   $('btWarn').innerHTML='<b>What this back-test is — and is not.</b> It replays the identical engine bar by bar (no look-ahead) over real Binance 1-minute history of the most liquid perpetuals and judges Elite / Strict / Balanced / Early / Engine-led on the same data, with the same fill, stop, scale-out and cost rules as live signals. It covers price, volume, aggressive flow and 5-minute structure. <u>Not</u> covered, because free history does not exist: higher-timeframe alignment, order book, open interest, funding, liquidations, cross-venue. A short window means few trades and wide intervals; treat it as a way to compare presets and to start calibrating, not as proof that the system makes money.';
@@ -10525,7 +10645,7 @@ async function runBacktestUI(){
 }
 
 /* ---------------- status · header · ticker · frame loop ---------------- */
-const TITLES={sigs:'LIVE SIGNALS',radar:'RADAR',opps:'OPPORTUNITIES',gain:'GAINERS',spot:'SPOT OUTLOOK',mkts:'MARKETS',bt:'BACKTEST LAB',perf:'PERFORMANCE',eng:'ENGINES',sys:'SYSTEM'};
+const TITLES={sigs:'LIVE SIGNALS',radar:'RADAR',opps:'OPPORTUNITIES',learn:'SELF-LEARNING',gain:'GAINERS',spot:'SPOT OUTLOOK',mkts:'MARKETS',bt:'BACKTEST LAB',perf:'PERFORMANCE',eng:'ENGINES',sys:'SYSTEM'};
 function renderStatus(){
   const h=MK.hydrate, hyd=recs().filter(r=>r.hist).length, tot=MK.syms.size; let txt, cls;
   if(!MK.syms.size){ txt='CONNECTING'; cls=''; }
@@ -10601,7 +10721,7 @@ function showTab(t){
   if(t==='spot'&&applySpotTab()) t='radar'; else applySpotTab();
   if(t==='sigs'&&UI.tab!=='sigs'){ const sh=$('sigActive'); if(sh){ sh.__h=null; sh.innerHTML=''; } }   /* coming back to the tab: the cards slide in again, one after the other */
   UI.tab=t; $('viewTitle').textContent=TITLES[t]||''; Object.keys(TITLES).forEach(x=>{ const e=$('v-'+x); if(e) e.hidden=(x!==t); }); $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
-  if(t==='sigs') renderSignals(); if(t==='radar'){ renderMood(); renderLive(); renderNine(); } if(t==='opps') renderOpps(); if(t==='gain') renderGainers(); if(t==='spot') renderSpot(true); if(t==='mkts') renderMarkets(); if(t==='bt') renderBT(); if(t==='perf') renderPerf(); if(t==='eng') renderEngines(); if(t==='sys'){ renderSystem(); renderCoverage(); }
+  if(t==='sigs') renderSignals(); if(t==='radar'){ renderMood(); renderLive(); renderNine(); } if(t==='opps') renderOpps(); if(t==='learn') renderLearn(); if(t==='gain') renderGainers(); if(t==='spot') renderSpot(true); if(t==='mkts') renderMarkets(); if(t==='bt') renderBT(); if(t==='perf') renderPerf(); if(t==='eng') renderEngines(); if(t==='sys'){ renderSystem(); renderCoverage(); }
   window.scrollTo(0,0);
 }
 function seg(id,fn){ const el=$(id); el.onclick=e=>{ const b=e.target.closest('button'); if(!b) return; $$('button',el).forEach(x=>x.classList.toggle('on',x===b)); fn(b.dataset.v); }; }
@@ -10641,12 +10761,12 @@ function bind(){ fillEngineFilter();
     if(e.target.id==='btNotif'&&'Notification' in window){ Notification.requestPermission().then(p=>{ SET.notify=(p==='granted'); save(); toast(p==='granted'?'Browser notifications enabled':'Notifications were not allowed by the browser','W'); }); } });
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-tfset]'); if(!b) return; const id=b.dataset.tfset, i=SET.tfs.indexOf(id); if(i>=0) SET.tfs.splice(i,1); else SET.tfs.push(id); SET.tfs=TFSIG.ids.filter(x=>SET.tfs.indexOf(x)>=0); save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='radar') renderEngineRadar(); });
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-precise]'); if(!b) return; if(b.dataset.precise==='on'){ SET.flow='strict'; SET.minQ=55; } else { SET.flow='all'; SET.minQ=0; } save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); });
-  document.addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.set; if(!k) return; let v=e.target.value; if(v==='true') v=true; else if(v==='false') v=false; else if(v!==''&&!isNaN(+v)) v=+v; if(k==='acct'&&!(v>=100)) v=SET.acct; SET[k]=v; if(k==='scalp') applyScalp(v); if(k==='motion') applyMotion(); CAL=null; save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='perf') renderPerf(); if(UI.tab==='bt') renderBT(); if(k==='spotN'||k==='spotOn'){ UI.spotVer=-1; setTimeout(spotTick,0); if(k==='spotOn'&&applySpotTab()&&UI.tab==='spot') showTab('radar'); else if(UI.tab==='spot') renderSpot(true); } });
+  document.addEventListener('change',e=>{ const k=e.target.dataset&&e.target.dataset.set; if(!k) return; let v=e.target.value; if(v==='true') v=true; else if(v==='false') v=false; else if(v!==''&&!isNaN(+v)) v=+v; if(k==='acct'&&!(v>=100)) v=SET.acct; SET[k]=v; if(k==='scalp') applyScalp(v); if(k==='motion') applyMotion(); CAL=null; save(); renderSettings(); if(UI.tab==='sigs') renderSignals(); if(UI.tab==='perf') renderPerf(); if(UI.tab==='learn') renderLearn(); if(UI.tab==='bt') renderBT(); if(k==='spotN'||k==='spotOn'){ UI.spotVer=-1; setTimeout(spotTick,0); if(k==='spotOn'&&applySpotTab()&&UI.tab==='spot') showTab('radar'); else if(UI.tab==='spot') renderSpot(true); } });
   document.addEventListener('keydown',e=>{ if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.classList&&e.target.classList.contains('compact')&&e.target.dataset.id){ const sg=REG.sigs.find(x=>x.id===e.target.dataset.id); if(sg){ e.preventDefault(); openDetail(sg.sym,sg.id); return; } } if(e.key==='Escape'){ if(UI.sel) closeDetail(); else setPop(false); } });
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v35 · 2026-12-12';
+const APP_BUILD='v38 · 2026-12-13';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
