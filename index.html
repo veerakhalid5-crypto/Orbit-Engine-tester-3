@@ -17,7 +17,7 @@ button,select,input{font:inherit;color:inherit}button{cursor:pointer}
 .up{color:var(--green)}.dn{color:var(--red)}.mut{color:var(--muted)}.amb{color:var(--amber)}.vio{color:var(--purple)}.mono{font-family:var(--mono)}
 /* ---------- shell: sidebar + main ---------- */
 .app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
-.side{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);background:#080B0F;padding:16px 12px;display:flex;flex-direction:column;gap:6px;z-index:30}
+.side{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);background:#080B0F;padding:16px 12px;display:flex;flex-direction:column;gap:6px;z-index:30;overflow-y:auto}
 .brand{display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.8px;font-size:16px;padding:2px 6px 14px;white-space:nowrap}
 .brand i{width:28px;height:28px;border-radius:9px;background:conic-gradient(from 200deg,var(--green),var(--blue),var(--purple),var(--cyan),var(--green));display:inline-block;box-shadow:0 0 18px #6366F155;flex:none}
 .brand small{display:block;font:9px var(--mono);letter-spacing:1.6px;color:var(--muted);font-weight:500;margin-top:1px}
@@ -111,7 +111,7 @@ canvas{width:100%;display:block;background:#0A0F16;border:1px solid var(--line);
 /* ---------- mobile: bottom navigation ---------- */
 @media(max-width:1000px){
   .app{grid-template-columns:1fr}.side{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;padding:5px 5px calc(5px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--line);background:#080B0FF5;backdrop-filter:blur(14px)}
-  .brand,.side-foot{display:none}.nav{flex-direction:row;width:100%;gap:2px}.tab{flex:1;min-width:0;flex-direction:column;gap:2px;padding:6px 1px;font-size:9px;letter-spacing:.2px;align-items:center;justify-content:center;border-radius:9px}.tab .tl{display:none}.tab .ts{display:block}.tab svg{width:19px;height:19px}.tab .bd{position:absolute;top:1px;right:6%;margin:0;padding:0 4px;font-size:9px}
+  .brand,.side-foot{display:none}.nav{flex-direction:row;width:100%;gap:2px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;scroll-snap-type:x proximity}.nav::-webkit-scrollbar{display:none}.tab{flex:0 0 auto;min-width:58px;scroll-snap-align:start;flex-direction:column;gap:2px;padding:6px 4px;font-size:9px;letter-spacing:.2px;align-items:center;justify-content:center;border-radius:9px}.tab .tl{display:none}.tab .ts{display:block;white-space:nowrap}.tab svg{width:19px;height:19px;flex-shrink:0}.tab .bd{position:absolute;top:1px;right:6%;margin:0;padding:0 4px;font-size:9px}
   .wrap{padding-bottom:84px}.set-pop{top:auto;bottom:70px;right:10px;left:10px;width:auto;max-height:70vh}
 }
 @media(max-width:600px){
@@ -161,7 +161,7 @@ section[id^="v-"]:not([hidden]){animation:viewin .35s ease-out}@keyframes viewin
 @media(max-width:1000px){.tab.on::before{left:20%;right:20%;top:-5px;bottom:auto;width:auto;height:2px}}
 @media(max-width:600px){.layer-bar .chip{padding:5px 9px;font-size:10px}.metric b{font-size:18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-/* fit: long option text must never widen the page; 8 bottom-nav tabs must fit a 360–390px phone */
+/* fit: long option text must never widen the page; the bottom nav may hold more tabs than a 360–390px phone can show at once, so it scrolls sideways (2026-12-14) rather than squeezing every tab unreadably thin or letting one silently run off-screen */
 .filter-bar .ctl{max-width:100%;min-width:0;text-overflow:ellipsis}
 @media(max-width:600px){.filter-bar .ctl{flex:1 1 44%}.filter-bar #fSearch{flex:1 1 100%;width:auto!important}
   .tab{overflow:hidden}.tab .ts{font-size:8px;letter-spacing:0}.nav{gap:1px}.side{padding-left:2px;padding-right:2px}}
@@ -10766,7 +10766,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v38 · 2026-12-13';
+const APP_BUILD='v39 · 2026-12-14';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
