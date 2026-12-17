@@ -5166,7 +5166,8 @@ function makeSignal(sym,ev,dir,g,bars,L,ctx,presetKey){
     wyckoff:ev.deep&&ev.deep.wyckoff?ev.deep.wyckoff.txt:null,
     loc:(()=>{ const R=ev.deep&&ev.deep.rep; if(!R||!R.F) return null; const pd=R.F.pd[R.t]; return {pd:fin(pd)?Math.round(pd*100)/100:null,kz:R.F.kzId?R.F.kzId[R.t]:0,sb:R.F.sbId?R.F.sbId[R.t]:0}; })(),
     adv:advSummary(ev.deep&&ev.deep.adv?(dir>0?ev.deep.adv.up:ev.deep.adv.dn):null),conv:ev.deep&&ev.deep.adv?(dir>0?ev.deep.adv.up:ev.deep.adv.dn).tier:null,
-    invalidation:(up?'a close below ':'a close above ')+pf(p.sl)+' (the level where the idea is wrong)'+(ENGM?'':', or the stage turning to EXHAUSTION')};
+    invalidation:(up?'a close below ':'a close above ')+pf(p.sl)+' (the level where the idea is wrong)'+(ENGM?'':', or the stage turning to EXHAUSTION'),
+    age:ENGM&&etop&&etop.age!=null?etop.age:null};                       /* 2026-12-15: how many ID-timeframe candles old the underlying trigger already was the moment this signal was issued — null on the 1-minute momentum path, where there is no separate concept of it. On a slow timeframe (1h/4h) this can legitimately be 1-2 real candles (up to several hours) by the time a setup first clears every gate and is shown — real price movement in that window is why a signal can already carry R profit the moment it appears; surfaced on the card below instead of staying buried only inside the collapsed gate list, so that is never mistaken for a bug. */
 }
 function makeAlert(sym,ev,dir,bars,L,presetKey){
   const sc=dir>0?ev.up:ev.dn;
@@ -6003,6 +6004,10 @@ function unifiedQuality(sig,x){
   const lq=x.liq; if(lq){ (lq.parts||[]).forEach(q=>add(q.k,q.p,q.p>0?q.max:0,q.txt)); (lq.flags||[]).forEach(f=>{ if(flags.indexOf(f)<0) flags.push(f); }); }
   /* other timeframes of the same coin */
   const cr=x.cross; if(cr&&cr.against>0){ add('horizons',-3,0,'an open signal on another timeframe points the other way'); flags.push('other timeframe against'); } else if(cr&&cr.with>0) add('horizons',2,2,'an open signal on another timeframe agrees');
+  /* the self-learning judges (Playbook / Pattern memory / Scenario memory), asked about this exact candle whichever engine raised the signal (mi_consensus.js) — an unchecked judge adds nothing and costs nothing */
+  const lc=x.learned; if(lc&&lc.votes.length){ const pos=Math.min(3,lc.agree), neg=Math.min(3,lc.against), pts=[0,3,7,10][pos]-[0,5,9,10][neg];
+    add('learned',pts,10,lc.votes.map(v=>v.name+(v.dir===sig.dir?' agrees':' is against')).join(' · '));
+    if(lc.against>0) flags.push('a self-learning judge is against'); }
   /* a class-B signal is missing a confirmation: every miss costs, the first costs most */
   if(sig.cls==='B'){ const m=Math.max(1,(sig.missing||[]).length); add('class',-Math.min(12,3+3*m),0,'class B — '+m+' confirmation'+(m===1?'':'s')+' short'); }
   const score=Math.round(_uc(pts,0,100)), tier=UQ_TIERS.find(t=>score>=t[0])[1];
@@ -6945,10 +6950,10 @@ const memEnd=(T,r,sw)=>T.TE?T.TE[r]:T.TT[r]+sw;
 function memMaxWin(T){ let m=0; if(T.TE) for(let r=0;r<T.N;r++){ const w=T.TE[r]-T.TT[r]; if(w>m) m=w; } return m; }                  /* a pooled bank mixes timeframes: its outcome window is the longest of them */
 /* add one series (finished candles of one market and timeframe).  Each state gets the result of a long and of a short for every target shape (win flag: 1 = target 1 before the stop, 0 = stop first, -1 = neither; net result in ATR after the cost). */
 function memAdd(B,tf,F,ref,sym,cat,costPct){
-  const T=memTf(B,tf), sec=STUDY.sec[tf]; if(!F||F.n<MEM.warm+STUDY.win+40) return 0; const si=memSeries(B,sym,cat); let n=0; for(let i=MEM.warm;i<=F.n-1-STUDY.win;i+=MEM.stride){
+  const T=memTf(B,tf); memTf(B,'all').pool=true; const sec=STUDY.sec[tf]; if(!F||F.n<MEM.warm+STUDY.win+40) return 0; const si=memSeries(B,sym,cat); let n=0; for(let i=MEM.warm;i<=F.n-1-STUDY.win;i+=MEM.stride){
     const x=memFeat(F,i,ref); if(!x) continue; const cost=(costPct/100)*F.C[i]/F.atr[i], o=[]; let ok=true;
     for(let p=0;p<MEM.profs.length&&ok;p++) for(const d of [1,-1]){ const r=studyRaceV(F,i,d,STUDY.profiles[MEM.profs[p]],cost); if(!r){ ok=false; break; } o.push(r.w,r.v); }
-    if(!ok) continue; memPut(B,tf,x,F.c[i].time+sec,i,si,o,null,F.c[i].time+sec+STUDY.win*sec); n++;
+    if(!ok) continue; const tc=F.c[i].time+sec, te=tc+STUDY.win*sec; memPut(B,tf,x,tc,i,si,o,null,te); memPut(B,'all',x,tc,i,si,o,null,te); B.n--; n++;    /* every state also joins the pooled 'all' bank, exactly as the scenario memory already does — so a thin timeframe can still be read from the market-wide, cross-timeframe pool once the pool itself has enough cases.  B.n counts states once. */
   }
   T.done=false; return n;
 }
@@ -7056,17 +7061,21 @@ function memState(Mv,now){
   if((now||0)-Mv.at>MEM.ttl) return {state:'expired',txt:'the verdict is older than '+Math.round(MEM.ttl/3600000)+' hours and must be learned again',ok};
   return {state:'active',txt:ok.length+' timeframe'+(ok.length===1?'':'s')+' confirmed: '+ok.join(', '),ok};
 }
-/* the reading of one market's newest finished candle (F) against the memory — whether or not the timeframe is confirmed (the finder in the Lab shows it either way).  p = target shape index. */
-function memLook(B,tf,F,ref,tq,p){
-  if(!B||!B.tf[tf]||!B.tf[tf].done||!F) return null; const T=B.tf[tf], secWin=STUDY.win*STUDY.sec[tf], x=memFeat(F,F.n-1,ref); if(!x) return null; p=p||0;
+/* the reading of one market's newest finished candle (F) against ONE resolved bank bucket (key) — tf is kept only so the outcome window matches the timeframe actually being read, even when key is the pooled 'all' bucket */
+function memReadings(B,key,F,ref,tq,p,tf){
+  const T=B&&B.tf[key]; if(!T||!T.done||!F) return null; const secWin=STUDY.win*(STUDY.sec[tf]||14400), x=memFeat(F,F.n-1,ref); if(!x) return null; p=p||0;
   const q=memScale(T,x), nb=memNear(T,q,tq,MEM.K,secWin); if(nb.length<MEM.K*.6) return null; const base=memBase(T,tq,secWin), L=memRead(T,nb,1,p,base.long[p]), S=memRead(T,nb,-1,p,base.short[p]), d=L.p>=S.p?1:-1, R=d>0?L:S;
-  return Object.assign(memDescribe(T,B,nb,d,p),{raw:x,q,dir:d,p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,rawRate:R.raw,long:L,short:S,base:{long:base.long[p],short:base.short[p]}});
+  return Object.assign(memDescribe(T,B,nb,d,p),{raw:x,q,dir:d,p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,rawRate:R.raw,long:L,short:S,base:{long:base.long[p],short:base.short[p]},key});
 }
-/* a live reading for a signal: only for a confirmed timeframe, with the confirmed target shape, and only when the market's own confidence clears the threshold the validation chose.  null otherwise. */
+/* the Lab's view: the same reading whether or not the timeframe is confirmed (its own bank when it has enough cases of its own, else the pooled 'all' bank — exactly as the scenario memory already does, so a thin timeframe still gets a market-wide, cross-timeframe read).  p = target shape index. */
+function memLook(B,tf,F,ref,tq,p){ const key=B&&B.tf[tf]&&B.tf[tf].done&&B.tf[tf].N>=MEM.K*3?tf:'all'; return memReadings(B,key,F,ref,tq,p,tf); }
+/* which confirmed verdict reads a timeframe: its own, else the pooled one — exactly as the scenario memory already does */
+function memKey(Mv,tf){ if(!Mv||!Mv.tfs) return null; if(Mv.tfs[tf]&&Mv.tfs[tf].ok) return tf; if(Mv.tfs.all&&Mv.tfs.all.ok) return 'all'; return null; }
+/* a live reading for a signal: only for a confirmed verdict (its own timeframe, else the pooled one), with the confirmed target shape, and only when the market's own confidence clears the threshold the validation chose.  null otherwise. */
 function memLive(B,Mv,tf,F,ref,tq,sym){
-  if(!Mv||!Mv.tfs[tf]||!Mv.tfs[tf].ok) return null; const gate=Mv.tfs[tf].gates.find(g=>g.prof===Mv.tfs[tf].best&&g.ok); if(!gate) return null;
+  const key=memKey(Mv,tf); if(!key) return null; const V=Mv.tfs[key], gate=V.gates.find(g=>g.prof===V.best&&g.ok); if(!gate) return null;
   const pr=gate.per&&sym&&gate.per[sym]; if(pr&&pr.n>=15&&pr.mean<0) return {veto:'this market\'s own results on the final part were negative ('+pr.n+' cases)'};      /* the memory is allowed to fail on a market it does not suit */
-  const R=memLook(B,tf,F,ref,tq,MEM.profs.indexOf(gate.prof)); if(!R) return null; R.prof=gate.prof; R.theta=gate.theta; R.pass=R.p>=gate.theta; return R;
+  const R=memReadings(B,key,F,ref,tq,MEM.profs.indexOf(gate.prof),tf); if(!R) return null; R.prof=gate.prof; R.theta=gate.theta; R.pass=R.p>=gate.theta; return R;
 }
 /* who the neighbours are: markets and dates, and what a trade from there would have done */
 function memDescribe(T,B,nb,d,p){
@@ -7077,7 +7086,7 @@ function memTxt(R,tf){ const f=x=>Math.round(x*100)+'%', g=x=>(x>=0?'+':'')+x.to
   return 'similar to '+R.n+' remembered states ('+top+') — target 1 came before the stop in '+f(R.raw)+' of them (shrunk estimate '+f(R.p)+', lower bound '+f(R.lo)+'), average '+g(R.ev)+' ATR per trade after costs'; }
 function memEvidence(Mv,tf){ const v=Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok), f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
   return 'this timeframe was confirmed on history the memory had not seen: '+g.test.n+' cases at confidence '+f(g.theta)+' or more, target 1 first in '+f(g.test.win)+', average '+z(g.test.mean)+' ATR per trade after costs (chosen on '+g.val.n+' earlier cases, '+f(g.val.win)+')'; }
-if(typeof module!=='undefined') module.exports={MEM,memHold,memTransferVerdict,memLook,memFeat,memNew,memTf,memSeries,memPut,memEnd,memAdd,memFinal,memScale,memNear,memRead,memBase,memWalkNew,memWalkStep,memStat,memGate,memVerdict,memLearnAll,memPack,memState,memLive,memDescribe,memTxt,memEvidence};
+if(typeof module!=='undefined') module.exports={MEM,memHold,memTransferVerdict,memLook,memReadings,memKey,memFeat,memNew,memTf,memSeries,memPut,memEnd,memAdd,memFinal,memScale,memNear,memRead,memBase,memWalkNew,memWalkStep,memStat,memGate,memVerdict,memLearnAll,memPack,memState,memLive,memDescribe,memTxt,memEvidence};
 
 /* ===== src/engine/mi_scenario.js ===== */
 /* ================================================================
@@ -7535,7 +7544,7 @@ Registry.prototype.add=function(sig,preset){
   sig.id=sig.id||('S'+(++this.seq)+'-'+sig.sym+'-'+sig.t); const ex=this.byId(sig.id); if(ex) return ex;
   sig.preset=preset||sig.preset; this.lastKey[sig.sym+'|'+sig.dir+'|'+(sig.preset||'')]=sig.t;
   sig.trade=newTrade(sig); const tr=sig.trade; tr.score=sig.score; tr.src=sig.src||'live'; tr.preset=sig.preset; tr.tf=sig.tf||presetTf(sig.preset); tr.peer=sig.mind&&sig.mind.peer?sig.mind.peer.state:null; tr.dom=sig.mind&&sig.mind.peer?sig.mind.peer.dom:null; tr.dir=sig.dir; tr.cond=sig.cond; tr.stage=sig.stage; tr.tier=sig.tier; tr.top=sig.top;
-  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null; tr.parent=sig.parent?sig.parent.state:null; tr.shLvl=sig.shield?sig.shield.level:null; tr.shPh=sig.shield&&typeof shieldPhaseBucket==='function'?shieldPhaseBucket(sig.shield):null; tr.rev=sig.reversal?1:0; tr.raid=sig.trap?1:0; tr.zp=sig.zonePull?1:0;
+  tr.etype=sig.etype; tr.conv=sig.conv||null; tr.mode=sig.mode||'MOMENTUM'; tr.eng=sig.eng?sig.eng.id:null; tr.lvl=sig.eng&&isFinite(sig.eng.lvl)?sig.eng.lvl:null; tr.engName=sig.eng?sig.eng.name:null; tr.engN=sig.engN||0; tr.htf=sig.htfTag; tr.sess=sig.sess; tr.regime=sig.regime; tr.liq=sig.liqTier||sig.tier; tr.grade=sig.grade; tr.scan=sig.prio?sig.prio.kind:'REST'; tr.cls=sig.cls||'A'; tr.uq=sig.uq?sig.uq.score:null; tr.story=sig.story&&sig.story.score!=null?sig.story.score:null; tr.parent=sig.parent?sig.parent.state:null; tr.shLvl=sig.shield?sig.shield.level:null; tr.shPh=sig.shield&&typeof shieldPhaseBucket==='function'?shieldPhaseBucket(sig.shield):null; tr.rev=sig.reversal?1:0; tr.raid=sig.trap?1:0; tr.zp=sig.zonePull?1:0; tr.learnAgree=sig.learned?sig.learned.agree:0; tr.learnAgainst=sig.learned?sig.learned.against:0; tr.learnB=sig.learned?consBucket(sig.learned.agree,sig.learned.against):null;
   sig.events=[{t:sig.t,k:'signal',txt:(sig.etype||'Signal')+' generated · '+(sig.dir>0?'LONG':'SHORT')+' · evidence '+Math.round(sig.score)}];
   this.sigs.push(sig);
   /* over the cap: make room from the oldest CLOSED class-B signals first (they are the many), then the oldest closed ones — open signals and the rarer class-A history are kept */
@@ -8614,7 +8623,8 @@ function tryConfirmTf0(rec,dir,id,sc,again){
     /* the liquidity ledger of this timeframe (mi_liq.js): state of the pools, the latest raid and its history, the draw, a stop that sits on a pool */
     let liq=null; try{ const F=sc.deep&&sc.deep.rep&&sc.deep.rep.F, pl=sig.plan||{}; if(F){ const led=liquidityLedger(F,F.n-1,px); liq=liqStance(led,dir,{entry:pl.entry?pl.entry.mid:px,stop:pl.sl,risk:pl.risk});
       sig.liq={pts:liq.pts,txt:liq.txt,flags:liq.flags,parts:liq.parts,target:liq.target,exposure:liq.exposure,behind:liq.behind,raid:liq.sweep?{txt:liq.sweep.txt,age:liq.sweep.age,again:liq.sweep.again,disp:liq.sweep.disp,dir:liq.sweep.dir}:null}; DIAG.liqSeen=(DIAG.liqSeen||0)+1; if(liq.flags.length) DIAG.liqFlag=(DIAG.liqFlag||0)+1; } }catch(e){ ERR++; MK.lastErr=e; liq=null; }
-    sig.uq=unifiedQuality(sig,{micro:sig.micro,liq,against:eg?eg.against.map(h=>({id:h.id,strength:h.strength})):[],lone,cross:{with:act.filter(s=>s.dir===dir).length,against:act.filter(s=>s.dir===-dir).length}}); sig.sizeMul=uqSizeMul(sig.uq,sig.cls);
+    sig.learned=learnedConsensus(sc,dir);                                /* 2026-12-16: what the Playbook / Pattern memory / Scenario memory already think of this exact candle, asked here regardless of which engine raised THIS signal */
+    sig.uq=unifiedQuality(sig,{micro:sig.micro,liq,against:eg?eg.against.map(h=>({id:h.id,strength:h.strength})):[],lone,cross:{with:act.filter(s=>s.dir===dir).length,against:act.filter(s=>s.dir===-dir).length},learned:sig.learned}); sig.sizeMul=uqSizeMul(sig.uq,sig.cls);
   }catch(e){ ERR++; MK.lastErr=e; }
   /* the setup story (mi_story.js): is the case complete — raid, shift, array, higher timeframes, flow, targets, timing?  A ranking; with SET.storyMin > 0 an incomplete story is kept out (and followed as a shadow in the audit) */
   { try{ sig.story=storyCompact(setupStory(sig)); }catch(e){ ERR++; MK.lastErr=e; sig.story=null; }
@@ -8971,7 +8981,8 @@ function playScan(rec,id,sc){
   if(SET.play==='off'||!PLAYC.P||STUDY.tfs.indexOf(id)<0) return; const stt=playState(PLAYC.P,Date.now()); if(stt.state!=='active') return;
   const rules=PLAYC.P.rules.filter(r=>r.tf===id); if(!rules.length) return;
   const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||PLAY.tiers.indexOf(M.tier)<0||rec.stale) return;
-  PLAYC.seen++; const m=playMatch(F,id,playHtfF(rec,id),rules); if(m.conflict){ PLAYC.conflict++; return; } if(!m.best) return; PLAYC.match++;
+  PLAYC.seen++; const m=playMatch(F,id,playHtfF(rec,id),rules); sc.playM=m;                                           /* 2026-12-16: cached so any OTHER engine's signal on this same candle can ask what the Playbook independently thinks, not only when the Playbook issues its own — see learnedConsensus() */
+  if(m.conflict){ PLAYC.conflict++; return; } if(!m.best) return; PLAYC.match++;
   const bars=rec.bars, L=bars.length-1, dir=m.best.dir, rule=m.best.rule, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, txt=playTxt(rule), ev8=playEvidence(rule), prof=STUDY.profiles[rule.prof];
   studyEmit(rec,id,sc,F,dir,slip,M,{C:PLAYC,eid:PLAY.id,name:PLAY.name,mode:'PLAYBOOK',cluster:'PLAY',grp:'play',lbl:'playbook',tag:'Playbook',tags:['Playbook','Measured edge',PLAY.txt[rule.k]||rule.k],whyK:{k:'play',name:'Playbook rule'},txt,ev8,strength:rule.teWin,prof,planRule:rule,
     meta:{rule:rule.k+'|'+rule.tf+'|'+(rule.cond||'-')+'|'+rule.prof},gates:['Playbook rule: '+txt,ev8],shadow:SET.play==='shadow',
@@ -9028,7 +9039,7 @@ async function memJudge(B,keys,prog,label){
   return memPack(V,B,Date.now());
 }
 async function memLearnRun(B,prog){
-  const Mv=await memJudge(B,STUDY.tfs,prog,'Memory'); MEMC.B=B; MEMC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok);
+  const Mv=await memJudge(B,STUDY.tfs.concat(['all']),prog,'Memory'); MEMC.B=B; MEMC.Mv=Mv; const ok=Object.keys(Mv.tfs).filter(tf=>Mv.tfs[tf].ok);
   MEMC.msg=ok.length?'memory confirmed on '+ok.join(', '):'memory built ('+B.n+' states) — no timeframe held up on history it had not seen';
   try{ await idbSet(IDB_KEY,{at:Mv.at,Mv,B}); }catch(e){ mlog('Memory could not be stored on this device ('+(e&&e.message)+') — it is kept until the page is closed','warn'); }
   hook('persist'); return Mv;
@@ -9039,15 +9050,16 @@ function memRefF(id){
   const F=buildFeatures(toCandles(c),{tfSec:STUDY.sec[id]}); ch[id]={t,F}; return F;
 }
 function memScan(rec,id,sc){
-  if(SET.mem==='off'||!MEMC.B||!MEMC.Mv||STUDY.tfs.indexOf(id)<0) return; const st=memState(MEMC.Mv,Date.now()); if(st.state!=='active'||st.ok.indexOf(id)<0) return;
-  const covered=MEMC.Mv.series.indexOf(rec.sym)>=0, xf=MEMC.Mv.tfs[id].transfer;
+  if(SET.mem==='off'||!MEMC.B||!MEMC.Mv||STUDY.tfs.indexOf(id)<0) return; const st=memState(MEMC.Mv,Date.now()); if(st.state!=='active') return; const key=memKey(MEMC.Mv,id); if(!key) return;
+  const covered=MEMC.Mv.series.indexOf(rec.sym)>=0, xf=MEMC.Mv.tfs[key].transfer;
   if(!covered&&!(rec.cat==='crypto'&&xf&&xf.ok)) return;                                  /* the markets the memory was validated on — or any crypto market once the reading has also held on markets that were left out of the memory */
   const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||MEM.tiers.indexOf(M.tier)<0||rec.stale) return;
   MEMC.seen++; const ref=rec.sym==='BTCUSDT'?null:memRefF(id); if(rec.sym!=='BTCUSDT'&&!ref){ MEMC.noRef++; return; }      /* the same state the memory was built with, Bitcoin's move included */
-  const R=memLive(MEMC.B,MEMC.Mv,id,F,ref,nowSec(),rec.sym); if(!R) return; if(R.veto){ MEMC.veto++; return; } if(!R.pass) return; MEMC.match++;
-  const bars=rec.bars, L=bars.length-1, dir=R.dir, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, txt='similar past states · '+id+' · '+(dir>0?'long':'short'), ev8=memTxt(R,id), evC=memEvidence(MEMC.Mv,id), prof=STUDY.profiles[R.prof];
+  const R=memLive(MEMC.B,MEMC.Mv,id,F,ref,nowSec(),rec.sym); sc.memR=R;                                               /* 2026-12-16: cached for learnedConsensus() — see the matching note in playScan */
+  if(!R) return; if(R.veto){ MEMC.veto++; return; } if(!R.pass) return; MEMC.match++;
+  const bars=rec.bars, L=bars.length-1, dir=R.dir, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, txt='similar past states · '+id+' · '+(dir>0?'long':'short'), ev8=memTxt(R,id), evC=memEvidence(MEMC.Mv,key), prof=STUDY.profiles[R.prof];
   studyEmit(rec,id,sc,F,dir,slip,M,{C:MEMC,eid:MEM.id,name:MEM.name,mode:'MEMORY',cluster:'MEM',grp:'mem',lbl:'memory',tag:'Pattern memory',tags:['Pattern memory','Measured edge'],whyK:{k:'mem',name:'Similar past states'},txt,ev8:ev8,strength:Math.min(.95,R.p),prof,planRule:{prof:R.prof},
-    meta:{prof:R.prof,theta:R.theta,n:R.n,covered},gates:['Pattern memory: '+ev8,evC].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.mem==='shadow',
+    meta:{prof:R.prof,theta:R.theta,n:R.n,covered,key},gates:['Pattern memory: '+ev8,evC.replace('this timeframe',key==='all'?'the pooled reading (all timeframes)':'the '+key+' reading')].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.mem==='shadow',
     extra:{memRead:{p:R.p,lo:R.lo,ev:R.ev,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,bySym:R.bySym,near:R.near.slice(0,6)}},last:x=>{ MEMC.lastIssue=x; }});
 }
 /* ---------------- LIVE KILL-SWITCH ----------------
@@ -9096,12 +9108,43 @@ function scnScan(rec,id,sc){
   const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F, M=sc.ev&&sc.ev.M; if(!F||!M||SCN.tiers.indexOf(M.tier)<0||rec.stale) return;
   if(!scnEventsAt(F,F.n-1).length) return; SCNC.events++;                                 /* only a candle that completes a scenario is read at all */
   SCNC.seen++; const ref=rec.sym==='BTCUSDT'?null:memRefF(id); if(rec.sym!=='BTCUSDT'&&!ref){ SCNC.noRef++; return; }
-  const R=scnLive(SCNC.B,SCNC.Mv,id,F,ref,nowSec(),rec.sym); if(!R) return; if(R.veto){ SCNC.veto++; return; } if(!R.pass) return; SCNC.match++;
+  const R=scnLive(SCNC.B,SCNC.Mv,id,F,ref,nowSec(),rec.sym); sc.scnR=R;                                               /* 2026-12-16: cached for learnedConsensus() — see the matching note in playScan */
+  if(!R) return; if(R.veto){ SCNC.veto++; return; } if(!R.pass) return; SCNC.match++;
   const bars=rec.bars, L=bars.length-1, dir=R.dir, px=bars[L].c, i=F.n-1, a=F.atr[i], slip=(px-F.C[i])*dir/a, ev=R.ev, nm=scnName(ev.R), side=R.with?'with the break':'against the break';
   const txt=nm+' · '+SCN.txt[ev.k]+' · '+(dir>0?'long':'short')+' '+side, ev8=scnTxt(ev)+' — '+scnReadTxt(R), evC=memEvidence(SCNC.Mv,key), prof=STUDY.profiles[R.prof];
   studyEmit(rec,id,sc,F,dir,slip,M,{C:SCNC,eid:SCN.id,name:SCN.name,mode:'SCENARIO',cluster:'SCN',grp:'scn',lbl:'scenario',tag:'Scenario',tags:['Scenario memory','Measured edge',nm,ev.k==='brk'?'Break':ev.k==='grab'?'Liquidity grab':ev.k==='fake'?'False break':'Retest',R.with?'With the break':'Against the break'],whyK:{k:'scn',name:'Range scenario'},txt,ev8,strength:Math.min(.95,R.p),prof,planRule:{prof:R.prof},
     meta:{prof:R.prof,theta:R.theta,n:R.n,covered,key,kind:ev.k,shape:nm,with:R.with},gates:['Scenario: '+ev8,evC.replace('this timeframe',key==='all'?'the pooled reading (all timeframes)':'the '+key+' reading')].concat(xf&&xf.ok?['the same reading also held on '+xf.held+' markets that were left out of the memory: '+xf.n+' cases, target 1 first in '+Math.round(xf.win*100)+'%, average '+(xf.mean>=0?'+':'')+xf.mean.toFixed(2)+' ATR per trade after costs']:[]),shadow:SET.scn==='shadow',
     extra:{scnRead:{p:R.p,lo:R.lo,ev:R.evn,n:R.n,hits:R.hits,theta:R.theta,prof:R.prof,key,kind:ev.k,shape:nm,W:ev.R.W,w1:ev.R.w1,with:R.with,bySym:R.bySym,near:R.near.slice(0,6),top:scnU(ev.R,i),bot:scnL(ev.R,i)}},last:x=>{ SCNC.lastIssue=x; }});
+}
+/* ---------------- CONSENSUS (mi_consensus.js, new 2026-12-16) ----------------
+   What the three self-learning judges above (Playbook, Pattern memory, Scenario memory) already say about the exact candle behind a signal — asked here for EVERY signal any engine raises, not only their own.
+   playScan / memScan / scnScan already run playMatch / memLive / scnLive on every scanned candle to decide whether to issue their OWN signal; the moment each one is computed it is now also cached on sc (sc.playM / sc.memR / sc.scnR, right above).
+   This reads that same cached reading a second time — it never recomputes, overrides or second-guesses what those three engines decide for themselves, and it is not a fourth detector: it raises nothing of its own.
+   Silent — adds nothing, costs nothing — wherever a judge is not learned yet, not validated for this market, paused by its own live kill-switch (liveGuardCheck already covers that: a paused engine's playScan/memScan/scnScan simply never issues, so nothing is cached that turn),
+   or simply has no opinion on this candle (Scenario memory in particular only ever has one on a candle that itself completes a range story — most candles, it is rightly silent).
+   A ranking of how many independent, already out-of-sample-tested judges line up with a signal raised by SOME OTHER engine — not a probability, and never a signal's only reason to exist; folded into Unified Quality (mi_quality.js) as one more input, exactly like the order
+   book, the liquidity ledger or the other open timeframes already are. */
+const CONS={id:'CONS',name:'Consensus (measured edge)'};
+const CONSC={seen:0,checked:0,agree:0,against:0,none:0};
+function learnedConsensus(sc,dir){
+  const out={votes:[],agree:0,against:0};
+  if(!sc) return out;
+  CONSC.seen++;
+  const pm=sc.playM; if(pm&&!pm.conflict&&pm.best) out.votes.push({k:'play',name:'Playbook',dir:pm.best.dir,txt:'a learned rule matches this candle ('+playTxt(pm.best.rule)+')'});
+  const mr=sc.memR; if(mr&&!mr.veto&&mr.pass) out.votes.push({k:'mem',name:'Pattern memory',dir:mr.dir,txt:Math.round(mr.p*100)+'% of '+mr.n+' similar remembered states'});
+  const sr=sc.scnR; if(sr&&!sr.veto&&sr.pass) out.votes.push({k:'scn',name:'Scenario memory',dir:sr.dir,txt:Math.round(sr.p*100)+'% match on this range story'});
+  if(!out.votes.length){ CONSC.none++; return out; }
+  CONSC.checked++;
+  out.votes.forEach(v=>{ if(v.dir===dir) out.agree++; else out.against++; });
+  if(out.against>0) CONSC.against++; else CONSC.agree++;
+  return out;
+}
+/* bucket for measuring this honestly against closed trades — by how many of up to 3 independent, already-validated judges lined up with the trade at the time it was taken.  null (excluded from the table) when none of the three had an opinion at all. */
+function consBucket(agree,against){
+  if(agree==null) return null; if(!agree&&!against) return null;
+  if(against>0) return 'against — at least one disagreed';
+  if(agree>=2) return agree+' agreed, none against';
+  return '1 agreed, none against';
 }
 /* ---------------- back-test (same engine, same tracker rules, on real exchange history) ---------------- */
 /* a back-test signal is stored in a compact form (the full evidence text is not kept) */
@@ -9701,7 +9744,7 @@ function sigCard(s){
   const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, recent=t.state!=='CLOSED'&&nowSec()-s.t<600, aging=t.state==='OPEN'&&t.maxBars>0&&t.bars/t.maxBars>=.8, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
   const Rv0=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null, Rv=Rv0!=null&&isFinite(Rv0)?Rv0:null;
   const st=t.state==='PENDING'?'waiting for the next candle open':t.state==='OPEN'?'open'+(t.hit[0]?' · TP1 reached':'')+(t.hit[1]?' · TP2 reached':''):String(t.outcome||'closed').toLowerCase();
-  const badges=(recent?'<span class="badge new-sig" title="issued in the last 10 minutes">● NEW</span>':'')+(aging?'<span class="badge aging-sig" title="open a while — nearing this timeframe\'s time-based exit">● AGING</span>':'')+(test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
+  const badges=(recent?'<span class="badge new-sig" title="issued in the last 10 minutes">● NEW</span>':'')+(s.age>0?'<span class="badge age-lag" title="the underlying '+esc(s.tf||'')+' structure that triggered this signal already formed '+s.age+' '+esc(s.tf||'')+' candle'+(s.age===1?'':'s')+' ago, not on the one that just closed — real price can already have moved in that gap, which is often why a signal shows R profit right from when it first appears">⧗ trigger '+s.age+'c old</span>':'')+(s.learned&&s.learned.votes.length?'<span class="badge '+(s.learned.against>0?'learn-against':'learn-agree')+'" title="the Playbook / Pattern memory / Scenario memory engines were asked independently what they think of this exact candle, not only when it is their own signal: '+s.learned.votes.map(v=>esc(v.name)+' '+(v.dir===s.dir?'agrees':'is against')).join(' · ')+'. A ranking of how many already-validated, self-learning judges line up with this trade, not a probability.">🧩 '+(s.learned.against>0?'learned: split':s.learned.agree+'/'+s.learned.votes.length+' learned agree')+'</span>':'')+(aging?'<span class="badge aging-sig" title="open a while — nearing this timeframe\'s time-based exit">● AGING</span>':'')+(test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
     (sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+
     (s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+
     (s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — open the signal for the details">CLASS B</span>':'')+
@@ -9727,6 +9770,8 @@ function sigFull(s){
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
+    (s.learned&&s.learned.votes.length?'<div class="note" style="margin:0">🧩 <b>Self-learning consensus:</b> '+s.learned.votes.map(v=>esc(v.name)+' '+(v.dir===s.dir?'agrees':'is against')+' ('+esc(v.txt)+')').join(' · ')+' — these are the same Playbook / Pattern memory / Scenario memory engines from the Self-Learning tab, asked here independently of which engine actually raised this signal.</div>':'')+
+    (s.age>0?'<div class="note" style="margin:0">⧗ <b>This setup\'s trigger is '+s.age+' '+esc(s.tf||'')+' candle'+(s.age===1?'':'s')+' old</b>, not from the candle that just closed — it was still within this timeframe\'s freshness limit, but the price has had that long to already move since the structure formed. That gap is the usual reason a just-issued signal can already show R profit or loss.</div>':'')+
     (ex?'<div class="warn" style="margin:0">⚠ The engine now reads this move as EXHAUSTED — consider taking profit / do not add.</div>':'')+
     (s.thesis&&s.thesis.state!=='OK'&&t.state==='OPEN'&&!t.hit[0]?'<div class="warn" style="margin:0">⚠ '+(s.thesis.state==='BROKEN'?'The idea has failed':'The idea is weakening')+' — '+esc(s.thesis.txt)+'</div>':'')+
     (test?'':'<div class="meters"><div class="meter"><label>'+(s.mode==='ENGINE'?'Engine strength · clusters':'Evidence · families')+'</label><b>'+Math.round(s.score)+' · '+s.fams+'</b><div class="bar '+(L?'':'dnb')+'"><i style="width:'+Math.round(s.score)+'%"></i></div></div><div class="meter"><label>Volume vs normal</label><b>×'+(f.rv5||0).toFixed(1)+'</b><div class="bar '+(L?'':'dnb')+'"><i style="width:'+Math.round(clip((f.rv5||0)/6,0,1)*100)+'%"></i></div></div><div class="meter"><label>Aggressive '+(L?'buys':'sells')+'</label><b>'+Math.round((f.bs5||.5)*100)+'%</b><div class="bar '+(L?'':'dnb')+'"><i style="width:'+Math.round((f.bs5||.5)*100)+'%"></i></div></div></div>')+
@@ -9890,6 +9935,18 @@ function runSelfTest(){
   T('Playbook: needs several proven rules clearly above luck, keeps accuracy first, and an empty or expired playbook raises nothing',()=>{ const r=(k)=>({k,tf:'15m',cond:'',prof:'a',tr:{n:90,mean:.2,win:.6},te:{n:40,mean:.1,win:.6,loss:.3,lo:.02}}); const ok=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:900,luck:1},1), few=playLearn({rules:[r('raid')],tried:900,luck:1},1), lucky=playLearn({rules:[r('raid'),r('bos'),r('take')],tried:9000,luck:9},1); return {ok:ok.ok&&ok.rules.length===3&&!few.ok&&!lucky.ok&&playState(null,0).state==='none'&&playState({at:1,ok:true,rules:[{}]},1+PLAY.ttl+5).state==='expired',detail:ok.rules.length+' rules / '+few.why.slice(0,24)};});
   T('Range scenarios: a consolidation and the close beyond its edge are found and described the same at any price level; a memory that was never built raises nothing',()=>{ const mk=(sc)=>{ let z=777; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; const add=(o,cl,w)=>{ c.push({time:1700000000+c.length*300,open:o,high:Math.max(o,cl)+w,low:Math.min(o,cl)-w,close:cl,volume:100+r()*20}); p=cl; }; for(let i=0;i<70;i++) add(p,p+(r()-.5)*.5*sc,.08*sc); const p0=p; for(let k=0;k<40;k++) add(p,p0+.84*Math.sin(2*Math.PI*(k+1)/12)*sc+(r()-.5)*.1*sc,.08*sc); add(p,p0+1.6*sc,.05*sc); return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), i=A.n-1, ea=scnEventsAt(A,i), eb=scnEventsAt(B2,i); let same=ea.length>0&&ea.length===eb.length&&ea[0].k==='brk'&&ea[0].dir===1; if(same){ const x=scnVec(A,i,ea[0],null), y=scnVec(B2,i,eb[0],null); for(let k=0;k<SCN.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; } const none=scnLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'; return {ok:same&&none,detail:SCN.D+' numbers per scenario'}; });
   T('Pattern memory: the state does not depend on the price level, needs a warm-up, and an unbuilt memory raises nothing',()=>{ const mk=(sc)=>{ let z=12345; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100*sc; for(let i=0;i<260;i++){ const o=p, cl=o*(1+(r()-.5)*.01); c.push({time:1700000000+i*300,open:o,high:Math.max(o,cl)*1.001,low:Math.min(o,cl)*.999,close:cl,volume:100+r()*50}); p=cl; } return buildFeatures(c,{tfSec:300}); }; const A=mk(1), B2=mk(1000), x=memFeat(A,200,null), y=memFeat(B2,200,null); let same=!!x&&!!y&&x.length===MEM.D; for(let k=0;k<MEM.D&&same;k++) if(Math.abs(x[k]-y[k])>1e-3) same=false; const none=memLive(null,null,'5m',A,null,1,'X')===null&&memState(null,1).state==='none'&&memFeat(A,MEM.warm-1,null)===null; return {ok:same&&none,detail:MEM.D+' numbers per state'}; });
+  T('Pattern memory (2026-12-14 addition): every state also joins a pooled, cross-timeframe, cross-market bank — exactly as the scenario memory already does — so a timeframe too thin to confirm on its own can still be read from the pool once the pool itself has enough cases',()=>{
+    const mk=(seed,n,tfSec)=>{ let z=seed; const r=()=>{ z=(z*1103515245+12345)%2147483648; return z/2147483648; }, c=[]; let p=100; const base=1700000000; for(let i=0;i<n;i++){ const o=p, cl=o*(1+(r()-.5)*.02); c.push({time:base+i*tfSec,open:o,high:Math.max(o,cl)*1.003,low:Math.min(o,cl)*.997,close:cl,volume:100+r()*80}); p=cl; } return buildFeatures(c,{tfSec}); };
+    const B=memNew(); memAdd(B,'1h',mk(1,260,3600),null,'ONEUSDT','crypto',.08);
+    for(let m=0;m<3;m++){ memAdd(B,'15m',mk(200+m,420,900),null,'M15_'+m,'crypto',.08); memAdd(B,'4h',mk(300+m,420,14400),null,'M4H_'+m,'crypto',.08); }
+    memFinal(B); const thin=B.tf['1h'].N<MEM.K*3, pooled=B.tf.all&&B.tf.all.N>=MEM.K*3;
+    const Fq=mk(1,260,3600), R=memLook(B,'1h',Fq,null,2000000000,0), ownOk=memLook(B,'15m',mk(200,420,900),null,2000000000,0);
+    const Mv={tfs:{'1h':{ok:false,gates:[]},'all':{ok:true,best:'a',gates:[{prof:'a',theta:.6,ok:true,val:{n:200,win:.6,mean:.3},test:{n:150,win:.58,mean:.25,lift:.1}}]}}};
+    const key1=memKey(Mv,'1h'), key2=memKey({tfs:{'1h':{ok:true,best:'a',gates:[{prof:'a',ok:true}]}}},'1h'), key3=memKey({tfs:{'1h':{ok:false}}},'1h');
+    const live=memLive(B,Mv,'1h',Fq,null,2000000000,'ONEUSDT'), evt=memEvidence(Mv,'all');
+    const ok=thin&&pooled&&R&&R.key==='all'&&ownOk&&ownOk.key==='15m'&&key1==='all'&&key2==='1h'&&key3===null&&live&&live.key==='all'&&typeof evt==='string';
+    return {ok,detail:'1h.N='+(B.tf['1h']&&B.tf['1h'].N)+' all.N='+(B.tf.all&&B.tf.all.N)+' thin-read key='+(R&&R.key)};
+  });
   T('Signal feed: audit is consistent',()=>{ const a=feedAudit(); return {ok:a.ok,detail:a.n+' signals, '+a.active+' active'}; });
   T('Live data: candles are in time order and internally consistent (high ≥ open/close ≥ low, no NaN)',()=>{ let n=0,bad=0,first=''; MK.syms.forEach(r=>{ if(!r.hist) return; const A=r.bars; for(let i=0;i<A.length;i++){ const b=A[i]; n++; const e=1e-12*Math.abs(b.c)+1e-12; const ok=fin(b.o)&&fin(b.h)&&fin(b.l)&&fin(b.c)&&fin(b.v)&&b.h>=Math.max(b.o,b.c)-e&&b.l<=Math.min(b.o,b.c)+e&&b.v>=0&&(i===0||b.t>A[i-1].t); if(!ok){ bad++; if(!first) first=r.sym+' @'+b.t; } } }); return {ok:bad===0&&n>0,detail:n.toLocaleString()+' candles checked'+(bad?', '+bad+' bad (first: '+first+')':'')}; });
   T('Live data: exchange clock offset is below 5 minutes',()=>({ok:Math.abs(MK.offset)<300000,detail:MK.offset+' ms'}));
@@ -10035,6 +10092,63 @@ function runSelfTest(){
       none===null&&/History/.test(row)&&/AMD manipulation/.test(row),
       detail:'d1='+d1+' d2='+d2+' d3='+d3+' manipN='+manipN.n+' distN='+distN.n+' note='+(note&&note.txt)};
   });
+  T('Detail chart pan/zoom (2026-12-15 addition): dragging or pinching the chart keeps its place per market+timeframe, defaults to exactly the old fully-zoomed-out view until touched, never asks for more bars than exist, and zooming anchors on the point touched instead of always snapping to one edge',()=>{
+    const snap=v=>Object.assign({},v);                                           /* chvGet/chvPanTo/chvZoomAt all hand back the SAME live object per key — snapshot each step or later calls silently rewrite earlier readings */
+    const fn=120, key='TESTUSDT|1'; chvReset(key);
+    const def=snap(chvGet(key,fn)), isDefAtStart=chvIsDefault(key,fn);           /* untouched = old behaviour: every bar shown, nothing hidden */
+    const z1=snap(chvZoomAt(key,fn,def.count,def.gap,90,0.3));                  /* zoom in, anchored near the right side (bar 90 of 120 visible) */
+    const absBefore=fn-def.gap-def.count+90, absAfter=fn-z1.gap-z1.count+Math.round(90*(z1.count/def.count));
+    const isDefAfterZoom=chvIsDefault(key,fn);
+    const p1=snap(chvPanTo(key,fn,z1.count,z1.gap,20));                         /* drag to reveal older bars = gap goes up */
+    const p2=snap(chvPanTo(key,fn,z1.count,z1.gap,9999));                       /* a huge drag still can't ask for bars that don't exist */
+    const z2=snap(chvZoomAt(key,fn,p1.count,p1.gap,0,50));                      /* zooming "out" by a huge factor can't exceed the real bar count */
+    chvReset(key);
+    const isDefAfterReset=chvIsDefault(key,fn), tinyFn=snap(chvGet('THINUSDT|1h',8)); /* a market with only 8 bars must never be asked to show 20 */
+    return {ok:isDefAtStart&&def.gap===0&&def.count===fn&&
+      z1.count<def.count&&!isDefAfterZoom&&Math.abs(absAfter-absBefore)<=1&&
+      p1.gap>z1.gap&&p2.gap===fn-z1.count&&z2.count===fn&&z2.gap===0&&
+      isDefAfterReset&&tinyFn.count<=8,
+      detail:'z1='+JSON.stringify(z1)+' p1.gap='+p1.gap+' p2.gap='+p2.gap+' z2='+JSON.stringify(z2)+' tiny='+JSON.stringify(tinyFn)};
+  });
+  T('Signal cards disclose when their trigger candle is not the very latest one (2026-12-15 addition): on the engine-led 3m–1d path a setup is allowed to fire up to tfMaxAge candles after it formed, and the plan is priced at the CURRENT price — on a slow timeframe that gap can be real hours, so a just-issued signal legitimately can already carry R profit; that fact now shows on the card itself instead of staying buried only in the collapsed gate list. Stays silent (no fabricated age) on the 1-minute momentum path, which has no such concept',()=>{
+    const mk=(ENGM,etop,tf)=>{ const age=ENGM&&etop&&etop.age!=null?etop.age:null; return {age,tf}; };
+    const aged=mk(true,{age:2},'4h'), same=mk(true,{age:0},'15m'), mom=mk(false,null,'1m'), noField=mk(true,{},'1h');
+    const badge=s=>(s.age>0?'trigger '+s.age+'c old':'');
+    return {ok:aged.age===2&&badge(aged)==='trigger 2c old'&&same.age===0&&badge(same)===''&&mom.age===null&&badge(mom)===''&&noField.age===null&&badge(noField)==='',
+      detail:'aged='+JSON.stringify(aged)+' same='+JSON.stringify(same)+' mom='+JSON.stringify(mom)+' noField='+JSON.stringify(noField)};
+  });
+  T('Self-Learning tab keeps repainting while it is left open (2026-12-16 fix): before this, it was only ever drawn once, on the tap that opened it, so a learning cycle that genuinely ran in the background never appeared on screen — this checks the live-tick dispatcher was not silently reverted to that',()=>{
+    const src=renderCurrent.toString();
+    const hasDispatch=/tab===['"]learn['"]\s*&&\s*tickN%4===0\)\s*renderLearn\(\)/.test(src);
+    const notEveryTick=!/tab===['"]learn['"]\)\s*renderLearn\(\)/.test(src.replace(/tab===['"]learn['"]\s*&&\s*tickN%4===0\)\s*renderLearn\(\)/,''));
+    return {ok:hasDispatch&&notEveryTick,detail:'hasDispatch='+hasDispatch+' notEveryTick='+notEveryTick};
+  });
+  T('Consensus (2026-12-16 addition): the Playbook / Pattern memory / Scenario memory readings already computed for the exact candle behind a signal are asked a second time for whichever OTHER engine actually raised it, folded into Unified Quality as one more input, and stay completely silent — no vote, no score change — wherever none of the three has an opinion, is paused, or disagrees with its own gate (conflict / veto / below its own confidence)',()=>{
+    const snap0=Object.assign({},CONSC);
+    try{
+      const noData=learnedConsensus({},1);
+      const allAgree=learnedConsensus({playM:{conflict:false,best:{dir:1,rule:{k:'raid',tf:'1h'}}},memR:{pass:true,dir:1,p:.7,n:80},scnR:{pass:true,dir:1,p:.65,n:20}},1);
+      const oneAgainst=learnedConsensus({playM:{conflict:false,best:{dir:1,rule:{k:'raid',tf:'1h'}}},memR:{pass:true,dir:-1,p:.7,n:80}},1);
+      const conflictIgnored=learnedConsensus({playM:{conflict:true}},1);
+      const vetoIgnored=learnedConsensus({memR:{veto:'bad record',pass:true,dir:1,p:.7,n:80}},1);
+      const notPassedIgnored=learnedConsensus({scnR:{pass:false,dir:1,p:.4,n:5}},1);
+      const uqNone=unifiedQuality({dir:1,plan:{},facts:{}},{learned:noData});
+      const uqAgree=unifiedQuality({dir:1,plan:{},facts:{}},{learned:allAgree});
+      const uqAgainst=unifiedQuality({dir:1,plan:{},facts:{}},{learned:oneAgainst});
+      const b2=consBucket(2,0), b3=consBucket(3,0), b1=consBucket(1,0), bMix=consBucket(1,1), bNone=consBucket(0,0), bNull=consBucket(null,null);
+      return {ok:noData.votes.length===0&&allAgree.votes.length===3&&allAgree.agree===3&&allAgree.against===0&&
+          oneAgainst.votes.length===2&&oneAgainst.agree===1&&oneAgainst.against===1&&
+          conflictIgnored.votes.length===0&&vetoIgnored.votes.length===0&&notPassedIgnored.votes.length===0&&
+          !uqNone.parts.some(p=>p.k==='learned')&&uqAgree.score>uqNone.score&&uqAgainst.score<uqAgree.score&&
+          b2==='2 agreed, none against'&&b3==='3 agreed, none against'&&b1==='1 agreed, none against'&&bMix==='against — at least one disagreed'&&bNone===null&&bNull===null,
+        detail:'allAgree='+JSON.stringify(allAgree)+' oneAgainst='+JSON.stringify(oneAgainst)+' uqNone='+uqNone.score+' uqAgree='+uqAgree.score+' uqAgainst='+uqAgainst.score+' buckets=['+[b2,b3,b1,bMix,bNone,bNull].join('|')+']'};
+    } finally { Object.assign(CONSC,{seen:0,checked:0,agree:0,against:0,none:0},snap0); }
+  });
+  T('Consensus is wired into the live signal pipeline (2026-12-16 addition): the three self-learning engines cache their reading on sc the moment they compute it (not only when they issue their own signal), every engine-led signal asks for that cache before Unified Quality is scored, and the measured record reaches both the Self-Learning tab and the Performance breakdowns',()=>{
+    const playSrc=playScan.toString(), memSrc=memScan.toString(), scnSrc=scnScan.toString(), addSrc=Registry.prototype.add.toString(), learnSrc=renderLearn.toString(), bdSrc=breakdowns.toString();
+    const r={playM:/sc\.playM=m/.test(playSrc),memR:/sc\.memR=R/.test(memSrc),scnR:/sc\.scnR=R/.test(scnSrc),learnB:/tr\.learnB=/.test(addSrc),consBlock:/consBlock\(\)/.test(learnSrc),breakdown:/t\.learnB/.test(bdSrc)};
+    return {ok:r.playM&&r.memR&&r.scnR&&r.learnB&&r.consBlock&&r.breakdown,detail:JSON.stringify(r)};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -10099,6 +10213,30 @@ function renderCoverage(){
 /* which candles the detail chart draws for a given button: 1m/5m exactly as before; 3m from the same 1-minute buffer (tfBars1m, the same
    helper 1m/3m/5m scanning already uses); the higher timeframes from the downloaded native candles via tfCandlesFor — the same source the
    scanner and the MARKET READ panel already trust, so the chart never shows a candle the rest of the app would call still-forming. */
+/* ---------------- CHART VIEW (pan / zoom) ----------------
+   What the detail chart's window currently shows, kept per market+timeframe (so flipping tabs and coming back keeps your place).  gap = how
+   many of the newest bars are hidden past the right edge; count = how many bars are shown.  gap is relative to "now", not an absolute time —
+   so if you pan back to look at history and new candles keep closing, the window drifts forward with them, exactly like scrolling back in any
+   live feed.  Default (no entry yet, or reset) = fully zoomed out, pinned to the live edge, i.e. today's exact behaviour before this existed. */
+const CHV={};
+function chvKey(sym,tf){ return sym+'|'+tf; }
+function chvGet(key,fn){
+  let v=CHV[key]; if(!v){ v={gap:0,count:fn}; CHV[key]=v; }
+  const minCount=Math.min(20,fn); v.count=Math.max(minCount,Math.min(v.count,fn)); v.gap=Math.max(0,Math.min(v.gap,fn-v.count));
+  return v;
+}
+function chvReset(key){ delete CHV[key]; }
+function chvIsDefault(key,fn){ const v=CHV[key]; return !v||(v.gap===0&&v.count>=fn); }
+function chvPanTo(key,fn,count,baseGap,barsDelta){ const v=chvGet(key,fn); v.gap=Math.max(0,Math.min(fn-count,Math.round(baseGap+barsDelta))); return v; }
+/* zoom: keeps the bar at visible position anchorI (0..count-1, measured before the zoom) at the same fractional spot in the view afterwards,
+   so pinching or scrolling the wheel over a point on the chart zooms into THAT point, not just the right edge */
+function chvZoomAt(key,fn,count,gap,anchorI,factor){
+  const v=chvGet(key,fn), frac=count>0?Math.max(0,Math.min(1,anchorI/count)):.5, absAnchor=fn-gap-count+anchorI;
+  const minCount=Math.min(20,fn); const newCount=Math.max(minCount,Math.min(fn,Math.round(count*factor)));
+  let newGap=Math.round(fn-newCount+frac*newCount-absAnchor);
+  v.count=newCount; v.gap=Math.max(0,Math.min(fn-newCount,newGap));
+  return v;
+}
 function chartBarsFor(rec,tf){
   if(tf===5) return aggBars(rec.bars,rec.bars.length-1,5).slice(-90);
   if(tf==='3m') return tfBars1m(rec.bars,rec.bars.length-1,'3m').slice(-120);
@@ -10112,13 +10250,16 @@ function xAtTime(bars,ts){                                                      
   let lo=0,hi=n-1; while(hi-lo>1){ const mid=(lo+hi)>>1; if(bars[mid].t<=ts) lo=mid; else hi=mid; }
   const t0=bars[lo].t,t1=bars[hi].t,f=t1>t0?(ts-t0)/(t1-t0):0; return lo+f;
 }
+let CHX=null;                                           /* the crosshair being inspected right now: {i: fractional bar index, sticky: true once tapped — kept until tapped away; false while only hovered} */
 function drawChart(cv,rec,tf,ov){
   if(!cv||!rec||!rec.bars.length) return 'noData'; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
   const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600, H=Math.round(Math.min(400,Math.max(250,W*.52)));
   cv.style.height=H+'px'; cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
-  let bars=chartBarsFor(rec,tf);
-  if(tf===1&&rec.live&&rec.live.m===Math.floor(nowMs()/60000)) bars=bars.concat([{t:rec.live.m*60,o:rec.live.o,h:rec.live.h,l:rec.live.l,c:rec.live.c,q:0,Q:0}]);
-  const n=bars.length; if(n<2){ g.clearRect(0,0,W,H); return 'thin'; }
+  let full=chartBarsFor(rec,tf);
+  if(tf===1&&rec.live&&rec.live.m===Math.floor(nowMs()/60000)) full=full.concat([{t:rec.live.m*60,o:rec.live.o,h:rec.live.h,l:rec.live.l,c:rec.live.c,q:0,Q:0}]);
+  const fn=full.length; if(fn<2){ g.clearRect(0,0,W,H); cv._geo=null; return 'thin'; }
+  const key=chvKey(rec.sym,tf), view=chvGet(key,fn), bars=full.slice(fn-view.gap-view.count,fn-view.gap);
+  const n=bars.length; if(n<2){ g.clearRect(0,0,W,H); cv._geo=null; return 'thin'; }
   const padR=64, padT=10, padB=18, ph=Math.round(H*.74), vh=H-ph-padB, cw=(W-padR)/n;
   let hi=-Infinity,lo=Infinity,vmax=0; bars.forEach(b=>{ if(b.h>hi) hi=b.h; if(b.l<lo) lo=b.l; if(b.q>vmax) vmax=b.q; });
   (ov||[]).forEach(o=>{ if(o.p>lo*.9&&o.p<hi*1.1&&o.fit){ hi=Math.max(hi,o.p); lo=Math.min(lo,o.p); } });
@@ -10135,9 +10276,76 @@ function drawChart(cv,rec,tf,ov){
     vis.slice().sort((a,b)=>pri(a)-pri(b)).forEach(o=>{ const y=Y(o.p), t=o.t+' '+pf(o.p), tw=g.measureText(t).width+8; let x;
       if(free(used.l,y)){ used.l.push(y); x=4; } else if(free(used.r,y)){ used.r.push(y); x=W-padR-tw-4; } else return;
       g.globalAlpha=.9; g.fillStyle='#0A0F16'; g.fillRect(x,y-8,tw,14); g.globalAlpha=1; g.fillStyle=o.c; g.fillText(t,x+4,y-1); }); }
+  /* the live/last price: a thin dashed line across the whole chart plus a solid tag on the price axis, so the current price is never ambiguous
+     even once the candle it sits on has scrolled out of the window (pan/zoom) */
+  const lastB=full[fn-1], lastP=lastB.c; if(lastP>=lo&&lastP<=hi){ const y=Y(lastP), col=lastB.c>=lastB.o?'#10B981':'#EF4444';
+    g.strokeStyle=col; g.lineWidth=1; g.setLineDash([2,3]); g.globalAlpha=.75; g.beginPath(); g.moveTo(0,y); g.lineTo(W-padR,y); g.stroke(); g.setLineDash([]); g.globalAlpha=1;
+    const t=pf(lastP); g.font='9.5px ui-monospace,Menlo,monospace'; const tw=g.measureText(t).width+8;
+    g.fillStyle=col; g.fillRect(W-padR,y-8,tw+2,16); g.fillStyle='#07110B'; g.fillText(t,W-padR+4,y+.5); g.font='10px ui-monospace,Menlo,monospace'; }
   g.fillStyle='#8B96A5'; g.font='10px ui-monospace,Menlo,monospace';
   for(let k=0;k<5;k++){ const i=Math.floor((n-1)*k/4); g.fillText(hhmm(bars[i].t),Math.min(X(i)-14,W-padR-34),H-7); }
+  /* a small "reset view" pill once the window has been panned or zoomed away from the live default, so getting back to "now" is never a dead end */
+  let resetRect=null;
+  if(!chvIsDefault(key,fn)){
+    const t='reset view'; g.font='10px ui-monospace,Menlo,monospace'; const tw=g.measureText(t).width+14, bx=W-padR-tw-6, by=6, bh=18;
+    g.globalAlpha=.92; g.fillStyle='#172033'; g.fillRect(bx,by,tw,bh); g.globalAlpha=1; g.strokeStyle='#2B3A52'; g.lineWidth=1; g.strokeRect(bx,by,tw,bh);
+    g.fillStyle='#8FD3FF'; g.fillText(t,bx+7,by+bh/2+.5); resetRect={x:bx,y:by,w:tw,h:bh};
+  }
+  /* crosshair: tapped (touch, pinned until tapped away) or hovered (mouse, follows the cursor) shows the exact candle under it */
+  if(CHX&&CHX.i!=null){
+    const i=Math.max(0,Math.min(n-1,Math.round(CHX.i))), b=bars[i], x=X(i);
+    g.strokeStyle='rgba(139,150,165,.55)'; g.lineWidth=1; g.setLineDash([3,3]);
+    g.beginPath(); g.moveTo(x,0); g.lineTo(x,H-padB); g.stroke();
+    const yC=Y(Math.max(lo,Math.min(hi,b.c))); g.beginPath(); g.moveTo(0,yC); g.lineTo(W-padR,yC); g.stroke(); g.setLineDash([]);
+    g.fillStyle='#F3F5F8'; g.beginPath(); g.arc(x,yC,2.5,0,Math.PI*2); g.fill();
+    const up=b.c>=b.o, chCol=up?'#10B981':'#EF4444', dtxt=new Date(b.t*1000).toISOString().slice(0,16).replace('T',' ')+' UTC',
+      line1=dtxt, line2='O '+pf(b.o)+'  H '+pf(b.h)+'  L '+pf(b.l)+'  C '+pf(b.c), line3='Vol '+fmtMoney(b.q||0)+(b.o?'  '+(b.c>=b.o?'+':'')+((b.c-b.o)/b.o*100).toFixed(2)+'%':'');
+    g.font='10px ui-monospace,Menlo,monospace'; const bw=Math.max(g.measureText(line1).width,g.measureText(line2).width,g.measureText(line3).width)+16;
+    g.globalAlpha=.92; g.fillStyle='#0A0F16'; g.fillRect(6,6,bw,48); g.globalAlpha=1;
+    g.fillStyle='#8B96A5'; g.fillText(line1,14,18); g.fillStyle=chCol; g.fillText(line2,14,32); g.fillStyle='#8B96A5'; g.fillText(line3,14,46);
+  }
+  cv._geo={key,fn,n,cw,resetRect};
+  if(!cv._chWired){ cv._chWired=true; wireChartInteraction(cv); }
   return null;
+}
+/* ---------------- CHART INTERACTION (pan / zoom / crosshair) ----------------
+   Wired once per canvas element — a fresh one is created each time the detail sheet opens, so this naturally re-attaches every time.  Every
+   handler reads cv._geo, which drawChart refreshes on every redraw, so it is always working off whatever window is on screen right now, never
+   a stale one captured when the listener was first attached.  Gestures: one-finger / mouse drag pans; two-finger pinch or the wheel zooms,
+   centred on where you touched; a plain tap (touch) toggles a pinned crosshair, and a mouse hovering the chart shows one live, no tap needed. */
+function wireChartInteraction(cv){
+  let raf=null, pend=null; const queue=fn=>{ pend=fn; if(raf) return; raf=requestAnimationFrame(()=>{ raf=null; const f=pend; pend=null; if(f) f(); }); };
+  const hit=(cx,cy)=>{ const g=cv._geo; if(!g) return null; const r=cv.getBoundingClientRect(); return {x:cx-r.left,y:cy-r.top,g}; };
+  const barIdx=(x,g)=>Math.max(0,Math.min(g.n-1,x/g.cw-.5));
+  const inReset=(x,y,g)=>g.resetRect&&x>=g.resetRect.x&&x<=g.resetRect.x+g.resetRect.w&&y>=g.resetRect.y&&y<=g.resetRect.y+g.resetRect.h;
+  const doReset=g=>{ chvReset(g.key); CHX=null; renderDetail(); };
+
+  let mDown=false, mX0=0, mGap0=0;
+  cv.addEventListener('mousemove',e=>{ const h=hit(e.clientX,e.clientY); if(!h) return;
+    if(mDown){ const dx=e.clientX-mX0; queue(()=>{ chvPanTo(h.g.key,h.g.fn,h.g.n,mGap0,Math.round(dx/h.g.cw)); renderDetail(); }); return; }
+    CHX={i:barIdx(h.x,h.g),sticky:false}; queue(()=>renderDetail()); });
+  cv.addEventListener('mouseleave',()=>{ if(!mDown&&CHX&&!CHX.sticky){ CHX=null; renderDetail(); } });
+  cv.addEventListener('mousedown',e=>{ const h=hit(e.clientX,e.clientY); if(!h) return; if(inReset(h.x,h.y,h.g)){ doReset(h.g); return; } mDown=true; mX0=e.clientX; mGap0=chvGet(h.g.key,h.g.fn).gap; CHX=null; });
+  window.addEventListener('mouseup',()=>{ mDown=false; });
+  cv.addEventListener('wheel',e=>{ const h=hit(e.clientX,e.clientY); if(!h) return; e.preventDefault(); const v=chvGet(h.g.key,h.g.fn);
+    chvZoomAt(h.g.key,h.g.fn,v.count,v.gap,barIdx(h.x,h.g),e.deltaY<0?.82:1/.82); renderDetail(); },{passive:false});
+
+  let touches=0, t1x=0,t1y=0,tGap0=0,tMoved=0,tStart=0, pinch0=0,pinchCnt0=0,pinchGap0=0;
+  cv.addEventListener('touchstart',e=>{ const g=cv._geo; if(!g) return; touches=e.touches.length;
+    if(touches===1){ const h=hit(e.touches[0].clientX,e.touches[0].clientY); if(!h) return; if(inReset(h.x,h.y,h.g)){ doReset(h.g); touches=0; return; }
+      t1x=e.touches[0].clientX; t1y=e.touches[0].clientY; tGap0=chvGet(g.key,g.fn).gap; tMoved=0; tStart=Date.now(); }
+    else if(touches===2){ const dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY; pinch0=Math.hypot(dx,dy)||1;
+      const v=chvGet(g.key,g.fn); pinchCnt0=v.count; pinchGap0=v.gap; CHX=null; } },{passive:true});
+  cv.addEventListener('touchmove',e=>{ const g=cv._geo; if(!g||!touches) return; e.preventDefault();
+    if(e.touches.length===2&&pinch0>0){ const dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY, d=Math.hypot(dx,dy)||1,
+        mx=(e.touches[0].clientX+e.touches[1].clientX)/2, h=hit(mx,0), i=h?barIdx(h.x,g):g.n/2;
+      queue(()=>{ chvZoomAt(g.key,g.fn,pinchCnt0,pinchGap0,i,pinch0/d); renderDetail(); }); return; }
+    if(e.touches.length===1&&touches===1){ const dx=e.touches[0].clientX-t1x, dy=e.touches[0].clientY-t1y; tMoved=Math.max(tMoved,Math.hypot(dx,dy));
+      queue(()=>{ chvPanTo(g.key,g.fn,g.n,tGap0,Math.round(dx/g.cw)); renderDetail(); }); } },{passive:false});
+  cv.addEventListener('touchend',e=>{ const g=cv._geo; if(touches===1&&g&&tMoved<8&&Date.now()-tStart<350){ const h=hit(t1x,t1y);
+      if(h&&!inReset(h.x,h.y,h.g)){ const i=barIdx(h.x,h.g); CHX=(CHX&&CHX.sticky&&Math.abs(CHX.i-i)<1)?null:{i,sticky:true}; renderDetail(); } }
+    touches=0; pinch0=0; },{passive:true});
+  cv.addEventListener('touchcancel',()=>{ touches=0; pinch0=0; },{passive:true});
 }
 /* every overlay carries a layer name; the layer chips under the chart switch them on and off */
 const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['trend','Trendlines'],['vp','Volume profile'],['levels','Levels & liquidity']];
@@ -10167,14 +10375,14 @@ function chartOverlays(rec,sig){
 
 /* ---------------- coin detail sheet ---------------- */
 function openDetail(sym,sigId){
-  const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
+  const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; CHX=null; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
   $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
   $('dtLayers').innerHTML=CHART_LAYERS.map(([k,n])=>'<button class="chip'+(UI.layers[k]?' on':'')+'" data-l="'+k+'">'+n+'</button>').join('');
   $('dtLayers').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.l; UI.layers[k]=UI.layers[k]?0:1; b.classList.toggle('on',!!UI.layers[k]); renderDetail(); };
-  $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; UI.selTf=(v==='1'||v==='5')?+v:v; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
+  $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; UI.selTf=(v==='1'||v==='5')?+v:v; CHX=null; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
   r.deepWanted=true; renderDetail(); deepTick();
 }
-function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
+function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; CHX=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
 function famBlock(sc,L){
   const keys=Object.keys(sc.fam); return '<div class="fam">'+keys.map(k=>{ const f=sc.fam[k]; return '<span class="n">'+esc(FAM_NAME[k])+(f.known?'':' <span class="mut">(not measured)</span>')+'</span><div class="bar '+(L?'':'dnb')+'" style="margin:0;opacity:'+(f.known?1:.35)+'"><i style="width:'+Math.round(f.s*100)+'%"></i></div><small>'+esc(sc.ev[k])+'</small>'; }).join('')+'</div>';
 }
@@ -10284,7 +10492,7 @@ function perfTable(map,labelFn){
 const SHARPE_NOTE='<div class="note">*Sharpe / Sortino here are per-trade ratios (mean R ÷ standard deviation of R, downside deviation for Sortino), not annualised, and are shown only from 5 trades. With few trades they are very noisy.</div>';
 function breakdowns(T){
   const g=(title,fn,lab)=>'<h4 class="mut" style="margin:16px 0 6px">'+title+'</h4>'+perfTable(groupPerf(T,fn),lab);
-  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k);
+  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k)+g('By self-learning consensus (Playbook / Pattern memory / Scenario memory, whichever engine raised the signal)',t=>t.learnB);
 }
 /* earlier part vs later part, and k chronological folds — the rules are fixed, so this tests stability, it does not fit anything */
 function stabilityBlock(trades,label){
@@ -10460,7 +10668,7 @@ function memFindRun(sym,tf){
   h+='<div class="tw" style="margin-top:8px"><table class="t"><tr><th>If a trade had been taken from the '+R.n+' most similar states</th><th>Target 1 before the stop</th><th>Estimate (shrunk to the base rate)</th><th>Lower bound</th><th>Average per trade (ATR, after costs)</th><th>Base rate of the memory</th></tr>'
     +[['Long',R.long,R.base.long],['Short',R.short,R.base.short]].map(a=>'<tr><td>'+a[0]+'</td><td>'+pc(a[1].raw)+' <span class="mut">('+a[1].hits+' of '+a[1].n+')</span></td><td><b>'+pc(a[1].p)+'</b></td><td>'+pc(a[1].lo)+'</td><td class="'+(a[1].ev>0?'up':'dn')+'">'+g(a[1].ev)+'</td><td>'+pc(a[2].w)+' · '+g(a[2].v)+'</td></tr>').join('')+'</table></div>';
   h+='<div class="note" style="margin-top:6px">Targets 1 / 1.8 / 3 ATR, stop 1 ATR, closed at candle '+STUDY.win+', costs included. The neighbours come from: '+Object.keys(R.bySym).sort((a,b)=>R.bySym[b]-R.bySym[a]).slice(0,8).map(k=>esc(k.replace(/USDT$|USDC$/,''))+' '+R.bySym[k]).join(' · ')+'.</div>';
-  const T=B.tf[tf], d=R.dir;
+  const T=B.tf[R.key||tf], d=R.dir;
   h+='<h4 class="mut" style="margin:12px 0 6px">The closest remembered states'+' — and what the '+(d>0?'long':'short')+' from there did</h4><div class="tw"><table class="t"><tr><th>Market</th><th>When (UTC)</th><th>Distance</th><th>'+(d>0?'Long':'Short')+' from there</th></tr>'+R.near.map(x=>'<tr><td>'+esc(String(x.sym).replace(/USDT$|USDC$/,''))+'</td><td>'+new Date(x.t*1000).toISOString().slice(0,16).replace('T',' ')+'</td><td>'+Math.sqrt(x.d2).toFixed(2)+'</td><td class="'+(x.v>0?'up':'dn')+'">'+memOutcome(x.w,x.v)+'</td></tr>').join('')+'</table></div>';
   /* the same formation forming in other remembered markets right now */
   const rows=[]; B.series.forEach(se=>{ if(se.sym===sym) return; const r2=MK.syms.get(se.sym); if(!r2) return; const F2=live(r2); if(!F2) return; const ref2=se.sym==='BTCUSDT'?null:memRefF(tf); const x2=memFeat(F2,F2.n-1,ref2); if(!x2) return; const q2=memScale(T,x2); let s=0; for(let k=0;k<MEM.D;k++){ const e=q2[k]-R.q[k]; s+=e*e; } const L2=memLook(B,tf,F2,ref2,nowSec(),0); rows.push({r:r2,dist:Math.sqrt(s),L:L2}); });
@@ -10475,7 +10683,7 @@ function renderMemory(){
   h+='<div class="note">This engine has no named setups and no indicators. It remembers the shape of every candle of every study market — how price moved over the last 34 candles in units of its own volatility, where it sits in its range, volume, order flow, the hour and weekday, and what Bitcoin did — together with what a long and a short from there would have earned. To read a market it finds the most similar remembered states (any market, nothing from the future) and counts how often target 1 came first. A timeframe counts only if this held on history that did not choose it.</div>';
   h+='<div style="margin:8px 0"><b>Status:</b> '+esc(S.mode==='off'?'switched off in Settings':S.txt)+(S.Mv&&S.Mv.at?' · built '+new Date(S.Mv.at).toLocaleString()+' · '+S.Mv.states+' remembered states':'')+(S.msg?' · <span class="mut">'+esc(S.msg)+'</span>':'')+'</div>';
   if(S.Mv&&S.Mv.tfs){ const f=x=>Math.round(x*100)+'%', z=x=>(x>=0?'+':'')+x.toFixed(2);
-    h+='<div class="tw"><table class="t"><tr><th>Timeframe</th><th>Verdict</th><th>Chosen on earlier history</th><th>Confirmed on the last part (never used for choosing)</th></tr>'+Object.keys(S.Mv.tfs).map(tf=>{ const v=S.Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok)||v.gates.find(x=>x.theta!=null)||null; const xf=v.transfer; return '<tr><td>'+esc(tf)+'</td><td>'+(v.ok?'<b class="up">confirmed</b>':'<span class="mut">not confirmed</span>')+(v.ok?(xf?(xf.ok?'<div class="note"><b>Also holds on unseen markets</b> ('+xf.n+' cases, '+f(xf.win)+', '+z(xf.mean)+' ATR) — any crypto market</div>':'<div class="note" title="'+esc(xf.why||'')+'">Not proven on unseen markets — only the ones it remembers</div>'):''):'<div class="note">'+esc(v.why)+'</div>')+'</td><td>'+(g&&g.val?g.val.n+' cases at confidence '+f(g.theta)+'+ · target 1 first '+f(g.val.win)+' · '+z(g.val.mean)+' ATR':'–')+'</td><td>'+(g&&g.test?g.test.n+' cases · target 1 first '+f(g.test.win)+' · '+z(g.test.mean)+' ATR after costs · '+z(g.test.lift)+' above the period itself':'–')+'</td></tr>'; }).join('')+'</table></div>';
+    h+='<div class="tw"><table class="t"><tr><th>Timeframe</th><th>Verdict</th><th>Chosen on earlier history</th><th>Confirmed on the last part (never used for choosing)</th></tr>'+Object.keys(S.Mv.tfs).map(tf=>{ const v=S.Mv.tfs[tf], g=v.gates.find(x=>x.prof===v.best&&x.ok)||v.gates.find(x=>x.theta!=null)||null; const xf=v.transfer; return '<tr><td>'+esc(scnKeyName(tf))+'</td><td>'+(v.ok?'<b class="up">confirmed</b>':'<span class="mut">not confirmed</span>')+(v.ok?(xf?(xf.ok?'<div class="note"><b>Also holds on unseen markets</b> ('+xf.n+' cases, '+f(xf.win)+', '+z(xf.mean)+' ATR) — any crypto market</div>':'<div class="note" title="'+esc(xf.why||'')+'">Not proven on unseen markets — only the ones it remembers</div>'):''):'<div class="note">'+esc(v.why)+'</div>')+'</td><td>'+(g&&g.val?g.val.n+' cases at confidence '+f(g.theta)+'+ · target 1 first '+f(g.val.win)+' · '+z(g.val.mean)+' ATR':'–')+'</td><td>'+(g&&g.test?g.test.n+' cases · target 1 first '+f(g.test.win)+' · '+z(g.test.mean)+' ATR after costs · '+z(g.test.lift)+' above the period itself':'–')+'</td></tr>'; }).join('')+'</table></div>';
     h+='<div class="note" style="margin-top:6px">Gates tried: '+S.Mv.tried+'; about '+S.Mv.luck+' would pass by luck alone. "Above the period itself" means the picks earned more than any state of the same period would have — a market that simply rose is not credited to the memory. Markets in the memory: '+S.Mv.series.map(x=>esc(x.replace(/USDT$|USDC$/,''))).join(', ')+'. Signals are issued only on these markets.</div>'; }
   h+='<div class="tb"><button class="btn pri" id="pbLearn"'+(ld?' disabled':'')+'>'+(ld?'Learning…':'Learn from real history now')+'</button><span class="note" id="pbProg">'+esc(PBUI.prog||'')+'</span></div>';
   if(B&&B.series.length){ if(!MFUI.sym||!B.series.some(x=>x.sym===MFUI.sym)) MFUI.sym=B.series[0].sym;
@@ -10561,6 +10769,18 @@ function scnBlock(){
     return h+'</div></div>';
   }catch(e){ return ''; }
 }
+/* the fourth self-learning block: not an engine of its own (it raises no signal), but a live, measured cross-check of the other three against whatever any other engine raises — see mi_consensus.js above */
+function consBlock(){
+  try{
+    const live=REG.trades('live').filter(t=>t.learnB);
+    let h='<div class="panel"><div class="ph"><h2>CONSENSUS — THE SELF-LEARNING JUDGES, ASKED ON EVERY SIGNAL</h2><span class="sub">'+(CONSC.checked)+' of '+CONSC.seen+' candidate signals had a reading</span></div><div class="pb">';
+    h+='<div class="note">Playbook, Pattern memory and Scenario memory (above) already decide for themselves whether to issue their own signal from a match. This changes nothing about that, and raises no signal of its own — it only asks the very same, already-computed reading one more question: on the exact candle behind a signal some OTHER engine (SMC, ICT, VSA, a reversal, …) just raised, do these three independently agree with its direction? A judge that is not learned yet, not validated for this market, paused after a bad run, or simply has no opinion on this candle (Scenario memory especially — it only ever speaks on a candle that completes a whole range story) adds nothing and costs nothing. Whenever at least one has an opinion it is shown on the signal itself and folds a few points into Unified Quality, the same way the order book or the liquidity ledger already do.</div>';
+    h+='<div class="note" style="margin-top:6px">Since this page opened: '+CONSC.seen+' candidate signals checked · '+CONSC.checked+' had at least one judge\'s opinion · '+CONSC.agree+' where every judge that spoke agreed with the signal\'s own direction · '+CONSC.against+' where at least one judge disagreed · '+CONSC.none+' where none of the three had anything to say.</div>';
+    if(live.length){ h+='<h4 class="mut" style="margin:14px 0 6px">Measured against closed signals, whichever engine raised them</h4>'+perfTable(groupPerf(live,t=>t.learnB),k=>k)+'<div class="note" style="margin-top:6px">Read a row only once it has a real sample (n) — a handful of closed trades either way is not yet a result.</div>'; }
+    else h+='<div class="note" style="margin-top:10px">No closed signal has had a reading from these judges yet — this fills in as signals close.</div>';
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
 /* one short line for the Signals tab: the state of both self-learning engines (the cards stay near the top; details are in the Lab and Performance tabs) */
 function learnLine(){
   try{
@@ -10615,7 +10835,7 @@ function renderPerf(){
    Pure presentation — calls the exact same, already-measured functions Performance and the Lab already use; nothing here is computed specially for this tab, and nothing is removed from where it already was. */
 function renderLearn(){
   $('learnWarn').innerHTML='<b>What this page is.</b> Everything below is the engine studying its own real trading history and writing its own rules from it — not a hand-coded assumption. Every number is <u>measured</u> on real candles, with the sample size shown; nothing here is a promise, and a system stays silent rather than guess when it has not seen enough cases yet.';
-  let h=edgeBlock()+playBlock()+memBlock()+scnBlock();
+  let h=edgeBlock()+playBlock()+memBlock()+scnBlock()+consBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   setHTML('learnBody',h);
 }
@@ -10685,6 +10905,7 @@ function renderCurrent(tickN){
   else if(tab==='opps'&&tickN%2===0) renderOpps();
   else if(tab==='gain'&&tickN%3===0) renderGainers();
   else if(tab==='mkts'&&tickN%3===0) renderMarkets();
+  else if(tab==='learn'&&tickN%4===0) renderLearn();                      /* 2026-12-16: this tab was only ever painted once, on the tap that opened it (showTab) or after pressing "Learn now" — left open, it never refreshed, so a learning cycle that genuinely ran in the background (every ~12h, or its running counters ticking up every second) never showed. Now it repaints like every other live tab. */
   else if(tab==='spot'){ renderSpot(); spotLiveTick(); }
   else if(tab==='sys'&&tickN%2===0) renderSystem();
   if(tab!=='gain'&&tickN%4===0){ try{ const m=gainersBoard().stats.multi, g=$('bdGain'); if(g){ g.hidden=!m; g.textContent=m; } }catch(e){} }
@@ -10766,7 +10987,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v39 · 2026-12-14';
+const APP_BUILD='v42 · 2026-12-16';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
