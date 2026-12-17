@@ -11119,6 +11119,104 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{ if(e.target&&e.target.id==='spotAddIn') UI.spotQ=e.target.value; });
 HOOKS.spot=(sym,changed)=>{ saveSpot(); if(changed&&SET.popMode!=='off'){ const a=SPOTRT.res.get(sym); if(a&&SPOT_CORE.indexOf(sym)>=0) toast('<b>Spot view changed · '+esc(sym.replace(/USDT$/,''))+'</b> <span class="mut mono">'+esc(a.verdict.label)+'</span>','W',null,{ms:6000}); } if(UI.tab==='spot') renderSpot(); };
 
+</script> 
+  <!-- ORBIT v19 FINAL - SINGULARITY SUPER HUMAN MIND - ALL MERGED -->
+<script>
+(function(){
+window.SINGULARITY_V19 = {
+
+// ===== 1. SUPER HUMAN MIND - SAB SE UPAR, SAB SE SUPER =====
+humanMind: function(ctx){
+  // Trap Check
+  if(ctx.priceUp && !ctx.volumeOk && ctx.cvdDown && ctx.fundingHigh)
+    return {pass:false, action:'NO-TRADE - TRAP HAI, FOMO ME MAT PHANSO'};
+  // Real Move Check
+  if(ctx.sweep && ctx.rejection && ctx.displacement && ctx.volumeOk)
+    return {pass:true, action:'EXECUTE - REAL MOVE, SMART MONEY ANDAR'};
+  // Crowd Psychology
+  if(ctx.retailFear && ctx.whaleBuying)
+    return {pass:true, action:'EXECUTE - RETAIL DARR RAHA, WHALE KHARID RAHA, YAHIN PROFIT HAI'};
+  if(ctx.retailGreed && ctx.whaleSelling)
+    return {pass:false, action:'NO-TRADE - RETAIL LALACH ME, WHALE BECH RAHA'};
+  // Late Chase / Exhaustion
+  if(ctx.isLateChase || ctx.isExhaustion)
+    return {pass:false, action:'ROKO - LATE CHASE HAI'};
+  // Choppy
+  if(ctx.isChoppy) return {pass:false, action:'NO-TRADE - CHOPPY'};
+  // Profit Wala Sawal
+  if(!ctx.wouldRiskOwnMoney)
+    return {pass:false, action:'NO-TRADE - MAIN KHUD PAISA NAHI LAGATA'};
+  // Conviction
+  if(ctx.confluence>=85) return {pass:true, action:'A+ - FULL RISK', risk:'Full'};
+  if(ctx.confluence>=75) return {pass:true, action:'MEDIUM - HALF RISK', risk:'Half'};
+  return {pass:false, action:'WAIT'};
+},
+
+// ===== 2. FUNDING INTELLIGENCE =====
+funding: function(funding, z){
+  if(funding>0.05 && z>2) return {edge:'SHORT ko Extra Edge', blockLong:true, warn:'Longs Crowded - Long Squeeze'};
+  if(funding<-0.05 && z<-2) return {edge:'LONG ko Extra Edge', blockShort:true, warn:'Shorts Crowded - Short Squeeze'};
+  return {edge:'Neutral', blockLong:false, blockShort:false};
+},
+
+// ===== 3. OI + WHALE + LIQUIDITY =====
+oiWhaleLiq: function(ctx){
+  if(ctx.oiSpike) return {warn:'OI Spike - Bara Move Aane Wala'};
+  if(ctx.whaleOpposite) return {pass:false, warn:'Whale Ulta Ja Raha'};
+  if(!ctx.liqOk) return {pass:false, warn:'Liquidity Wall Samne Hai'};
+  return {pass:true};
+},
+
+// ===== 4. MACRO + INTEREST RATE =====
+macro: function(rate){
+  if(rate==='easing') return {mode:'Risk-On - Tailwind', risk:'Full on A+'};
+  if(rate==='tightening') return {mode:'Tight - Fakeout Risk', risk:'Sirf High-Confluence'};
+  return {mode:'Selective - Sirf Clean Structure', risk:'Reduced'};
+},
+
+// ===== 5. EMA FILTER - 50 + 99 + 200 - 4H + DAILY =====
+emaFilter: function(e50_4h,e99_4h,e200_4h,e50_1d,e99_1d,e200_1d){
+  var long4 = e50_4h>e99_4h && e99_4h>e200_4h;
+  var long1 = e50_1d>e99_1d && e99_1d>e200_1d;
+  var short4 = e50_4h<e99_4h && e99_4h<e200_4h;
+  var short1 = e50_1d<e99_1d && e99_1d<e200_1d;
+  if(long4 && long1) return {bias:'LONG ONLY - Zabardast Long'};
+  if(short4 && short1) return {bias:'SHORT ONLY - Zabardast Short'};
+  return {bias:'SCALP ONLY - Mixed'};
+},
+
+// ===== 6. CVD + VOLUME DELTA - TRAP PAKARNE KE LIYE =====
+cvdCheck: function(priceUp, cvdDown){
+  if(priceUp && cvdDown) return {pass:false, warn:'CVD Divergence - Jhoota Move'};
+  return {pass:true};
+},
+
+// ===== 7. EARLY CAPTURE =====
+earlyCapture: function(sweep, displacement){
+  if(sweep && displacement) return {alert:'EARLY CAPTURE - Move Shuru Ho Raha'};
+  return {alert:'Wait'};
+},
+
+// ===== 8. CONFLUENCE - EMA KO 20 KAR DIYA =====
+confluence: function(s){
+  var sc=0;
+  if(s.htfOk) sc+=30;
+  if(s.volOk) sc+=25;
+  if(s.cvdOk) sc+=20;
+  if(s.emaOk) sc+=20;
+  if(s.fundingOk) sc+=10;
+  return {score:sc, show: sc>=75, isAPlus: sc>=85};
+},
+
+// ===== 9. ANTI-OVERTRADING =====
+antiOvertrade: function(count){
+  if(count>=3) return {block:true, reason:'Ek hi Direction me Bar-Bar Signal - Filter'};
+  return {block:false};
+}
+
+};
+console.log('ORBIT v19 FINAL LOADED - Singularity SUPER Human Mind ACTIVE - 1000 Men Engine');
+})();
 </script>
 </body>
 </html>
