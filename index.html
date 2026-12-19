@@ -9870,6 +9870,10 @@ function sigFull(s){
     '<div class="trade-strip"><span class="lc-pill '+(({DEVELOPING:'dev',DETECTED:'det'})[(lifecycleOf(s)||{}).status]||'')+'">'+esc(lcText(lifecycleOf(s)))+'</span><span>'+state+'</span>'+(t.entry?'<span class="mut">filled '+pf(t.entry)+'</span>':'')+(Rv!=null?'<span class="R '+(Rv>=0?'pos':'neg')+'">'+(Rv>=0?'+':'')+Rv.toFixed(2)+'R</span>':'')+'</div>'+
     '<div style="font-size:12.5px">Confidence: '+confText(s)+'</div>'+
     '<div class="footer-reasons">'+(why?'<ul>'+why+'</ul>':'')+(ev.length?'<div class="mut" style="font:11.5px var(--mono);margin-top:6px">Last: '+esc(ev[ev.length-1].txt)+'</div>':'')+'</div>'+
+    /* invalidation, surfaced (2026-12-19): s.invalidation was always computed and correct, but only ever appeared inside the collapsed "Evidence, gates…"
+       details below — the same buried-but-real pattern already fixed for stop-hunt protection (v43) and the strongest case against (v48). Purely additive:
+       the original copy inside the collapsed details is untouched, so nothing is removed, only made visible without a click. */
+    (test||!s.invalidation?'':'<div class="note" style="margin:0"><b>Invalidation:</b> '+esc(s.invalidation)+'</div>')+
     (test?'':mindBlock(s))+
     '<details '+openAttr(s,'d')+'><summary>Evidence, gates, higher timeframes &amp; lifecycle</summary>'+(test?'':qualityDetail(s))+
       (s.htf&&s.htf.txt?'<div class="note" style="margin-top:6px"><b>Higher timeframes:</b> '+esc(s.htf.txt)+'</div>':'')+
@@ -10373,6 +10377,14 @@ function runSelfTest(){
       cardRenders:/b\.against/.test(cardSrc)&&/Case against/.test(cardSrc),
     };
     return {ok:r.briefComputes&&r.briefFloors&&r.cardRenders,detail:JSON.stringify(r)};
+  });
+  T('Invalidation level, surfaced (2026-12-19 addition): sigFull shows "Invalidation" before the reader has to expand the collapsed details block, without removing the original copy inside it',()=>{
+    const src=sigFull.toString();
+    const di=src.indexOf('<details ');
+    const ni=src.indexOf('Invalidation');
+    const stillInDetails=/<details [\s\S]*Invalidation/.test(src);
+    const ok=di>=0&&ni>=0&&ni<di&&stillInDetails;
+    return {ok,detail:'detailsAt='+di+' invalidationFirstAt='+ni+' stillAlsoInDetails='+stillInDetails};
   });
   return out;
 }
@@ -11273,7 +11285,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v48 · 2026-12-19';
+const APP_BUILD='v49 · 2026-12-19';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
