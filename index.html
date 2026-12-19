@@ -264,6 +264,20 @@ table.t tr.cur td{background:#141b27;color:var(--text)}
 .signal-card.compact .cc-ev{font-size:12.5px;line-height:1.4;color:#B6C3D6;overflow-wrap:anywhere}
 .signal-card.compact .cc-take{font-size:12.5px;line-height:1.4;color:#8FA2BC;font-style:italic;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .signal-card.compact .cc-ev.against{color:#E7B04C}
+/* v52 — compact-card body restyle: numbers as chips instead of buried in a sentence, evidence as tags instead of a middot-joined line. Additive only — the
+   old .cc-model/.cc-ev/.cc-take rules above still exist for anything else that may use them; this card no longer emits .cc-model or bare .cc-ev. */
+.signal-card.compact .cc-body{display:flex;flex-direction:column;gap:6px;margin-top:3px}
+.signal-card.compact .cc-stats{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.signal-card.compact .cc-stat{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.signal-card.compact .cc-stat b{font:800 15px var(--mono);color:var(--text)}
+.signal-card.compact .cc-stat small{font:700 8.5px var(--mono);letter-spacing:.7px;color:var(--muted)}
+.signal-card.compact .cc-stat-model{flex:1;min-width:60px}
+.signal-card.compact .cc-stat-model b{font:700 13px/1.3 var(--sans,system-ui);white-space:normal;overflow-wrap:anywhere;color:var(--text,#E6EDF7)}
+.signal-card.compact.buy .cc-stat-model b{color:#BFF3D6}.signal-card.compact.sell .cc-stat-model b{color:#FAC9D0}
+.signal-card.compact .cc-chips{display:flex;gap:5px;flex-wrap:wrap}
+.signal-card.compact .cc-chip{font-size:11px;line-height:1.5;padding:2px 8px;border-radius:999px;background:#14202c;border:1px solid var(--line);color:#B6C3D6;white-space:nowrap}
+.signal-card.compact .cc-body .cc-take{font-size:11.5px;color:#7f8ea3;font-style:normal}
+.signal-card.compact .cc-body .cc-ev.against{display:flex;gap:4px;padding:5px 8px;border-radius:8px;background:#20160a;margin:0}
 .signal-card.compact.buy .cc-model{color:#BFF3D6}.signal-card.compact.sell .cc-model{color:#FAC9D0}
 @media(max-width:480px){.signal-card.compact .cc-px{font-size:10.5px}}
 
@@ -399,6 +413,17 @@ body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!importan
 .badge.new-sig{background:#0a2b2e;color:var(--cyan);border-color:#1f5a63;box-shadow:0 0 10px #3DD6E84d}
 .signal-card.aging-sig{opacity:.86;box-shadow:none!important;border-color:#4a3c1e!important}
 .badge.aging-sig{background:#1c160a;color:#C9A227;border-color:#4a3c12}
+/* v51 — Intelligence Overview panel. No new color tokens: reuses --edge, --line, --muted, --mono and the existing @keyframes pulse. */
+.intel-ov{background:linear-gradient(180deg,#111826,#0b1018);border:1px solid var(--edge);border-radius:14px;padding:14px 14px 10px;margin-bottom:10px;box-shadow:0 10px 30px #0007,inset 0 1px 0 #3DD6E814}
+.intel-ov-h{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.intel-ov-h span{font:800 11px var(--mono);letter-spacing:1.6px;color:#9fb3c8}
+.intel-dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor;animation:pulse 2.2s ease-in-out infinite}
+.intel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px}
+.intel-tile{background:#0A0F16;border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.intel-tile label{display:block;font:700 9.5px var(--mono);letter-spacing:.8px;color:var(--muted);margin-bottom:4px}
+.intel-tile b{display:block;font:800 15px var(--mono);line-height:1.25}
+.intel-tile small{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+@media (max-width:420px){.intel-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
@@ -9658,6 +9683,33 @@ function renderTfChips(all){
     return '<button class="chipbtn'+(UI.ftf===id?' on':'')+(n?' has':'')+'" data-tf="'+id+'" title="'+TFSIG.label[id]+(id==='1m'?' momentum scanner + engine scan':' engine scan')+(off?' — switched off in Settings':'')+'">'+id+' <b>'+n+'</b>'+(off?'<small>off</small>':'')+'</button>'; }).join('');
   el.querySelectorAll('.chipbtn').forEach(b=>{ b.onclick=()=>{ UI.ftf=b.dataset.tf; const f=$('fTf'); if(f) f.value=UI.ftf; renderSignals(); }; });
 }
+/* INTELLIGENCE OVERVIEW — a small, always-visible glance strip above the status dock: five real, already-computed numbers (nothing new is calculated here) as
+   plain tiles instead of sentences, so the top of the Signals tab reads at a glance instead of like a wall of text. The dock below it still holds the full
+   wording for anyone who wants it — this panel does not replace or remove anything, it only gives the headline first. Each formatter is pure and takes plain
+   values, so it is fully testable without touching any live state; intelOverview() itself only reads real globals, it never writes to them. */
+function guardChip(gs){ const lvl=(gs&&gs.level)||0; return {txt:lvl>=2?'PAUSED':lvl===1?'TIGHT':'normal',cls:lvl>=2?'dn':lvl===1?'amb':'up'}; }
+function learningChip(states){ const total=states.length, active=states.filter(x=>x==='active').length; return {txt:total?active+' / '+total+' active':'off',active,total}; }
+function edgeChip(p,minN){ const n=(p&&p.n)||0; if(n<minN) return {txt:'collecting — '+n+'/'+minN,cls:'mut',calibrated:false}; const pct=Math.round(p.winRate*100), lo=Math.round(p.wlo*100), hi=Math.round(p.whi*100); return {txt:pct+'% ('+lo+'–'+hi+'%)',cls:p.winRate>=.5?'up':'dn',calibrated:true,n}; }
+function scanChip(runOn,n,healthLevel){ if(!runOn) return {txt:'OFF',cls:'dn',sub:n+' markets loaded'}; const lab={ok:'live',info:'starting',warn:'check',bad:'PROBLEM'}[healthLevel]||'—'; const cls=healthLevel==='bad'?'dn':healthLevel==='warn'?'amb':'up'; return {txt:n+' markets',cls,sub:lab}; }
+function intelOverview(){
+  const gs=guardNow(); let hv=null; try{ hv=healthVerdict(); }catch(e){}
+  const states=[SET.play!=='off'?playStatus().state:null,SET.mem!=='off'?memStatus().state:null,SET.scn!=='off'?scnStatus().state:null].filter(x=>x!=null);
+  const p=perf(REG.trades('live'));
+  let seen=0,issued=0; Object.values(DIAG.tfBy).forEach(W=>{ seen+=W.hit; issued+=W.issued; });
+  return { scan:scanChip(RUN.on,MKT.n||0,hv&&hv.level), guard:guardChip(gs), guardSub:(gs&&gs.level>=1&&gs.txt)||'selective by evidence gates',
+    preset:SET.preset, funnel:{seen,issued}, learn:learningChip(states), edge:edgeChip(p,TRK.minCalib) };
+}
+function intelOverviewBlock(){
+  let d; try{ d=intelOverview(); }catch(e){ return ''; }
+  const tile=(label,val,sub,cls)=>'<div class="intel-tile"><label>'+label+'</label><b class="'+(cls||'')+'">'+val+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>';
+  return '<div class="intel-ov"><div class="intel-ov-h"><i class="intel-dot '+d.scan.cls+'"></i><span>INTELLIGENCE OVERVIEW</span></div><div class="intel-grid">'+
+    tile('SCANNING',esc(d.scan.txt),d.scan.sub,d.scan.cls)+
+    tile('JUDGMENT',esc(d.preset),esc(d.guardSub),d.guard.cls)+
+    tile('OBSERVED → CONFIRMED',d.funnel.seen+' → '+d.funnel.issued,'since this page opened','')+
+    tile('SELF-LEARNING',esc(d.learn.txt),'Playbook · Memory · Scenarios',d.learn.active?'up':'mut')+
+    tile('MEASURED EDGE',esc(d.edge.txt),d.edge.calibrated?'live signals, win rate':'need more closed signals',d.edge.cls)+
+    '</div></div>';
+}
 /* THE STATUS DOCK — the notes above the signal cards (portfolio, learning, scanner health, funnel…) folded into ONE line that says what matters, so on a phone or iPad the signals come first.  Opens by itself when something needs attention (scanner off or stalled, guard paused) or when there are no signals to show; the choice is remembered (Settings → dock). */
 function dockState(all,pfo){
   let hv=null, gd=null; try{ hv=healthVerdict(); }catch(e){} try{ gd=typeof guardNow==='function'?guardNow():null; }catch(e){}
@@ -9688,7 +9740,7 @@ function renderSignals(){
   try{ if(typeof learnLine==='function') top+=learnLine(); }catch(e){}
   if(SET.source==='measured') top+='<div class="warn info"><b>Measured-only mode.</b> Only signals that history confirmed (Playbook, Pattern memory, Range scenarios) are issued; the other engines are followed in the audit. Change it in Settings → Signal source.</div>';
   top+=healthStrip(); top+=funnelStrip();
-  setHTML('sigTop',dockHtml(top,all,pfo));
+  setHTML('sigTop',intelOverviewBlock()+dockHtml(top,all,pfo));
   renderCatChips(all); renderTfChips(all);
   const fm=UI.ftf?engineRadar(500).filter(x=>x.tf===UI.ftf).length:0;
   const cap=UI.cardMax||60, shown=act.slice(0,cap);
@@ -9719,6 +9771,15 @@ function confText(sig){
 }
 const htfRow=s=>{ const h=s.htf; const cells=h&&h.cells?h.cells:HTF.show.map(id=>({id,v:null}));
   return '<div class="mtf-row">'+cells.map(c=>'<div class="mtf-cell '+(c.v>0?'u':c.v<0?'d':'')+'">'+c.id+'<small>'+(c.v==null?'n/a':HTF_ARROW(c.v))+'</small></div>').join('')+'</div>'; };
+/* htfCheck() already computes a full honest readout in s.htf.txt (which timeframe opposes, premium/discount positioning, CVD divergence …) — previously it
+   only appeared inside the collapsed "Evidence, gates…" details further down. The quick arrow row above (htfRow) already conveys a clean, fully-aligned
+   read at a glance, so repeating the sentence there would be noise; this only surfaces visibly when the higher timeframes are saying something the
+   arrows alone don't — a real conflict, a mixed picture, or a specific structural/CVD note. Pure — same defensive shape as strongestAgainst. */
+function htfCallout(s){
+  const h=s&&s.htf; if(!h||!h.txt) return null;
+  if(h.conflict||h.align==='MIXED'||(h.notes&&h.notes.length)) return h.txt;
+  return null;
+}
 /* the engine's reading of a signal (see mi_mind.js): open by default, closes when the user closes it */
 function mindBlock(s){
   const m=s.mind; if(!m) return ''; const k=openKey(s,'m'), open=!(UI.open&&UI.open[k]===false), li=a=>a.map(x=>'<li>'+esc(x)+'</li>').join('');
@@ -9828,6 +9889,12 @@ function storyRow(s){
   return '<details class="basis story" '+openAttr(s,'story')+'><summary><span>STORY</span> '+head+'</summary><ul class="slinks">'+st.links.map(l=>'<li>'+ic(l.v)+'<b>'+esc(STORY_NAME[l.k]||l.k)+'</b> <span>'+esc(l.txt)+'</span></li>').join('')+'</ul><div class="note">A ranking of how complete the institutional case is (weights: raid 20 · shift 20 · array 15 · higher timeframes 15 · flow 10 · targets 10 · timing 10, of the links that apply) — not a probability. Performance shows whether it has predicted anything here.</div></details>';
 }
 /* THE COMPACT CARD of the live feed: identity line + three short lines (model · evidence · the engine's take).  Everything else is on the full card (sigFull), opened by clicking the card. */
+/* pure: the two headline numbers for the compact card's stat chips, straight from the same fields sigFull's meters/levels already use — nothing new computed. */
+function cardStats(s){
+  const qscore=s&&s.uq&&isFinite(s.uq.score)?Math.round(s.uq.score):null;
+  const tp2=s&&s.plan&&s.plan.tps&&s.plan.tps[1], rr=tp2&&isFinite(tp2.r)?tp2.r.toFixed(1):null;
+  return {qscore,rr};
+}
 function sigCard(s){
   const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}, L=s.dir>0, t=s.trade, test=s.src==='test', px=r.last||s.px, lr=liveR(s,r), b=cardBrief(s);
   const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, recent=t.state!=='CLOSED'&&nowSec()-s.t<600, aging=t.state==='OPEN'&&t.maxBars>0&&t.bars/t.maxBars>=.8, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
@@ -9839,9 +9906,17 @@ function sigCard(s){
     (s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — open the signal for the details">CLASS B</span>':'')+
     (isTopSetup(s)?'<span class="badge top" title="Top setup: a complete setup story (80+), every confirmation present (class A) and a unified quality of at least 55. A pointer to where to look first — not a promise.">★ TOP</span>':'')+
     '<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">'+esc(s.grade||'C')+'</span>');
+  /* v52 — the body below the top row used to be four stacked sentences (model name, evidence string, conviction prose, case-against prose), which read like a
+     short report. Nothing computed here is new: the same cardBrief() fields, plus the quality score and R:R already shown elsewhere (sigFull's meters/levels),
+     now shown as small stat chips and evidence tags instead of prose, so the list scans like a card instead of a document. b.take is kept in full underneath
+     (it carries the expectation/"Watch:" clause, which the chips do not) — only de-emphasised, since its headline numbers are now chips above it. */
+  const {qscore,rr}=cardStats(s);
   return '<div class="signal-card compact '+cls+'" data-id="'+esc(s.id)+'" role="button" tabindex="0" aria-label="Open the full signal"><div class="cc-top"><span class="nm" data-sym="'+esc(s.sym)+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+badges+
     '<span class="cc-px" title="'+esc(st)+'">'+(Rv!=null?'<b class="'+(Rv>=0?'up':'dn')+'">'+(Rv>=0?'+':'')+Rv.toFixed(2)+'R</b> · ':'')+pf(px)+' · '+ago(nowSec()-s.t)+'</span></div>'+
-    '<div class="cc-model">'+esc(b.model)+'</div>'+(b.ev.length?'<div class="cc-ev">'+b.ev.map(esc).join(' · ')+'</div>':'')+(b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+(b.against?'<div class="cc-ev against">⚠ <b>Case against:</b> '+esc(b.against)+'</div>':'')+'</div>';
+    '<div class="cc-body"><div class="cc-stats">'+(qscore!=null?'<span class="cc-stat"><b>'+qscore+'</b><small>QUALITY</small></span>':'')+(rr?'<span class="cc-stat"><b>1:'+rr+'</b><small>R:R</small></span>':'')+(b.model?'<span class="cc-stat cc-stat-model"><b>'+esc(b.model)+'</b><small>SETUP</small></span>':'')+'</div>'+
+    (b.ev.length?'<div class="cc-chips">'+b.ev.map(x=>'<span class="cc-chip">'+esc(x)+'</span>').join('')+'</div>':'')+
+    (b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+
+    (b.against?'<div class="cc-ev against">⚠ <b>Case against:</b> '+esc(b.against)+'</div>':'')+'</div></div>';
 }
 /* THE FULL CARD: every number, level, evidence line, gate and lifecycle event of a signal — shown in the detail view */
 function sigFull(s){
@@ -9852,13 +9927,14 @@ function sigFull(s){
   const tp=p.tps.map((x,i)=>'<div class="level'+(t.hit[i]?' hit':'')+'"><label>TP'+(i+1)+' · '+x.r.toFixed(1)+'R'+(t.hit[i]?' ✔':'')+'</label><b class="up">'+pf(x.p)+'</b></div>').join('');
   const cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
   const why=(s.why||[]).slice(0,3).map(w=>'<li><b>'+esc(w.name)+':</b> '+esc(w.txt)+'</li>').join('');
-  const ev=s.events||[];
+  const ev=s.events||[], htfCall=htfCallout(s);
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(s.regime&&s.regime!=='UNKNOWN'?'<span class="badge regime">'+esc(s.regime.replace('_',' '))+'</span>':'')+(s.sess?'<span class="badge regime">'+esc(s.sess)+'</span>':'')+'<span class="badge htf-'+esc(s.htfTag||'UNKNOWN')+'">HTF '+esc(s.htfTag||'UNKNOWN')+'</span>'+(s.tier?'<span class="badge tier-C">'+esc(tierTxt(s.tier))+' liquidity</span>':'')+'</div>'+
     (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+raidRow(s)+huntRow(s)+liqRow(s)+microRow(s))+
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
+    (test||!htfCall?'':'<div class="note" style="margin-top:0"><b>Higher-timeframe read:</b> '+esc(htfCall)+'</div>')+
     (s.learned&&s.learned.votes.length?'<div class="note" style="margin:0">🧩 <b>Self-learning consensus:</b> '+s.learned.votes.map(v=>esc(v.name)+' '+(v.dir===s.dir?'agrees':'is against')+' ('+esc(v.txt)+')').join(' · ')+' — these are the same Playbook / Pattern memory / Scenario memory engines from the Self-Learning tab, asked here independently of which engine actually raised this signal.</div>':'')+
     (s.age>0?'<div class="note" style="margin:0">⧗ <b>This setup\'s trigger is '+s.age+' '+esc(s.tf||'')+' candle'+(s.age===1?'':'s')+' old</b>, not from the candle that just closed — it was still within this timeframe\'s freshness limit, but the price has had that long to already move since the structure formed. That gap is the usual reason a just-issued signal can already show R profit or loss.</div>':'')+
     (ex?'<div class="warn" style="margin:0">⚠ The engine now reads this move as EXHAUSTED — consider taking profit / do not add.</div>':'')+
@@ -10385,6 +10461,63 @@ function runSelfTest(){
     const stillInDetails=/<details [\s\S]*Invalidation/.test(src);
     const ok=di>=0&&ni>=0&&ni<di&&stillInDetails;
     return {ok,detail:'detailsAt='+di+' invalidationFirstAt='+ni+' stillAlsoInDetails='+stillInDetails};
+  });
+  T('Higher-timeframe read, surfaced (2026-12-19 addition): htfCallout() stays quiet on a clean aligned read (the arrow row already shows that), but returns the already-computed text the moment there is a real conflict, a mixed picture, or a specific structural/CVD note — never throws on missing data',()=>{
+    const r1=htfCallout({});
+    const r2=htfCallout({htf:null});
+    const r3=htfCallout({htf:{align:'ALIGNED',conflict:false,notes:[],txt:'4h ↑ · 1d ↑ → higher timeframes agree'}});
+    const r4=htfCallout({htf:{align:'UNKNOWN',conflict:false,txt:'Higher-timeframe data not loaded yet (the engine fetches it for candidates)'}});
+    const txtC='4h ↓ · 1d ↓ → CONFLICT: 4h and 1d structure opposes this trade';
+    const r5=htfCallout({htf:{align:'CONFLICT',conflict:true,notes:[],txt:txtC}});
+    const txtM='4h ↑ · 1d ↓ → mixed — no major timeframe opposes, no clear alignment';
+    const r6=htfCallout({htf:{align:'MIXED',conflict:false,notes:[],txt:txtM}});
+    const txtN='4h ↑ · 1d ↑ → higher timeframes agree · price is at 91% of the daily dealing range (premium) — buying high in the range';
+    const r7=htfCallout({htf:{align:'ALIGNED',conflict:false,notes:['price is at 91% of the daily dealing range (premium) — buying high in the range'],txt:txtN}});
+    const ok=r1===null&&r2===null&&r3===null&&r4===null&&r5===txtC&&r6===txtM&&r7===txtN;
+    return {ok,detail:'r1='+r1+' r2='+r2+' r3='+r3+' r4='+r4+' r5ok='+(r5===txtC)+' r6ok='+(r6===txtM)+' r7ok='+(r7===txtN)};
+  });
+  T('Higher-timeframe read is wired into the visible part of the full card, not only the already-expanded details block (2026-12-19 addition): nothing removed from the original copy inside it',()=>{
+    const src=sigFull.toString();
+    const di=src.indexOf('<details ');
+    const ni=src.indexOf('Higher-timeframe read');
+    const stillInDetails=/<details [\s\S]*Higher timeframes:/.test(src);
+    const ok=di>=0&&ni>=0&&ni<di&&stillInDetails;
+    return {ok,detail:'detailsAt='+di+' calloutFirstAt='+ni+' originalStillInDetails='+stillInDetails};
+  });
+  T('Intelligence Overview tiles (2026-12-19 addition): the four pure formatters behind the new panel return the honest label for every real state, including off/empty/missing inputs — never throwing',()=>{
+    const g0=guardChip({level:0}), g1=guardChip({level:1}), g2=guardChip({level:2}), gN=guardChip(null);
+    const l3=learningChip(['active','active','active']), l1=learningChip(['active','empty']), l0=learningChip([]), lHonestZero=learningChip(['none','empty','none']);
+    const eLow=edgeChip({n:12},30), eZero=edgeChip({n:0},30), eHigh=edgeChip({n:40,winRate:.62,wlo:.48,whi:.74},30), eLose=edgeChip({n:30,winRate:.41,wlo:.3,whi:.53},30);
+    const sOff=scanChip(false,500,'ok'), sOn=scanChip(true,418,'ok'), sBad=scanChip(true,418,'bad'), sWarn=scanChip(true,418,'warn');
+    const ok=g0.txt==='normal'&&g0.cls==='up'&&g1.txt==='TIGHT'&&g1.cls==='amb'&&g2.txt==='PAUSED'&&g2.cls==='dn'&&gN.txt==='normal'
+      &&l3.txt==='3 / 3 active'&&l1.txt==='1 / 2 active'&&l0.txt==='off'&&lHonestZero.txt==='0 / 3 active'
+      &&eLow.txt==='collecting — 12/30'&&!eLow.calibrated&&eZero.txt==='collecting — 0/30'&&eHigh.txt==='62% (48–74%)'&&eHigh.cls==='up'&&eLose.cls==='dn'
+      &&sOff.txt==='OFF'&&sOff.cls==='dn'&&sOn.txt==='418 markets'&&sOn.sub==='live'&&sBad.sub==='PROBLEM'&&sBad.cls==='dn'&&sWarn.cls==='amb';
+    return {ok,detail:JSON.stringify({g0,g1,g2,gN,l3,l1,l0,lHonestZero,eLow,eZero,eHigh,eLose,sOff,sOn,sBad,sWarn})};
+  });
+  T('Intelligence Overview panel is wired above the status dock on the Signals tab (2026-12-19 addition), and intelOverview() only reads live state, never mutates it',()=>{
+    const wiredOk=/intelOverviewBlock\(\)\+dockHtml\(/.test(renderSignals.toString());
+    let threw=false,shape=null; try{ shape=intelOverview(); }catch(e){ threw=true; }
+    const shapeOk=!threw&&shape&&shape.scan&&shape.guard&&shape.funnel&&shape.learn&&shape.edge&&typeof shape.preset==='string';
+    return {ok:wiredOk&&shapeOk,detail:'wired='+wiredOk+' threw='+threw+' shapeOk='+shapeOk};
+  });
+  T('Compact signal card stat chips (2026-12-20 addition): cardStats() pulls the same quality score and R:R sigFull already shows elsewhere — never invents a number, never throws on missing fields, and 0 is shown as a real score, not hidden as missing',()=>{
+    const r1=cardStats({uq:{score:78},plan:{tps:[{r:1},{r:2},{r:3}]}});
+    const r2=cardStats({plan:{tps:[{r:1},{r:2}]}});
+    const r3=cardStats({uq:{score:60}});
+    const r4=cardStats({uq:{score:0},plan:{tps:[{r:1},{r:1}]}});
+    const r5=cardStats({uq:{score:NaN}});
+    const r6=cardStats({});
+    const r7=cardStats(null);
+    const ok=r1.qscore===78&&r1.rr==='2.0'&&r2.qscore===null&&r2.rr==='2.0'&&r3.qscore===60&&r3.rr===null&&r4.qscore===0&&r5.qscore===null&&r6.qscore===null&&r6.rr===null&&r7.qscore===null;
+    return {ok,detail:JSON.stringify({r1,r2,r3,r4,r5,r6,r7})};
+  });
+  T('Compact card body is wired to the new stat/chip layout (2026-12-20 addition), not the old stacked-sentence one, and the case-against callout still renders when present',()=>{
+    const src=sigCard.toString();
+    const usesNewLayout=/cc-stats/.test(src)&&/cc-chip/.test(src)&&/cardStats\(s\)/.test(src);
+    const noOldModelDiv=!/class="cc-model"/.test(src);
+    const againstStillThere=/Case against/.test(src);
+    return {ok:usesNewLayout&&noOldModelDiv&&againstStillThere,detail:'newLayout='+usesNewLayout+' oldModelDivGone='+noOldModelDiv+' against='+againstStillThere};
   });
   return out;
 }
@@ -11285,7 +11418,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v49 · 2026-12-19';
+const APP_BUILD='v52 · 2026-12-20';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
