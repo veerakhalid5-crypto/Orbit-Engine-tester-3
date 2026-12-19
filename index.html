@@ -263,6 +263,7 @@ table.t tr.cur td{background:#141b27;color:var(--text)}
 .signal-card.compact .cc-model{font:700 14px/1.3 var(--sans,system-ui);color:var(--text,#E6EDF7);overflow-wrap:anywhere}
 .signal-card.compact .cc-ev{font-size:12.5px;line-height:1.4;color:#B6C3D6;overflow-wrap:anywhere}
 .signal-card.compact .cc-take{font-size:12.5px;line-height:1.4;color:#8FA2BC;font-style:italic;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.signal-card.compact .cc-ev.against{color:#E7B04C}
 .signal-card.compact.buy .cc-model{color:#BFF3D6}.signal-card.compact.sell .cc-model{color:#FAC9D0}
 @media(max-width:480px){.signal-card.compact .cc-px{font-size:10.5px}}
 
@@ -4368,7 +4369,11 @@ function manipCheck(M,ctx,deep){
   if(ctx.bars){ const bars=ctx.bars; for(let i=L-5;i<L;i++){ let hh=-Infinity; for(let j=i-60;j<i;j++) hh=Math.max(hh,bars[j].h); /* breakout that failed on weak volume */
       if(bars[i].c>hh&&bars[i].q/M.B<1.3&&bars[L].c<hh&&bars[L].c<bars[i].c){ add('trap',20,'Low-volume break of the 60-minute high that already failed — liquidity trap'); break; } } }
   if(ctx.ageDays!=null&&ctx.ageDays<7) add('new',12,'Listed '+(ctx.ageDays<1?'today':Math.floor(ctx.ageDays)+' days ago')+' — extreme volatility, thin history');
-  if(ctx.fund!=null&&Math.abs(ctx.fund)>=.1) add('fund',10,'Funding rate '+(ctx.fund>0?'+':'')+ctx.fund.toFixed(3)+'% — one side is heavily crowded');
+  if(ctx.fund!=null){ const fz=ctx.fundZ, crowded=fz?Math.abs(fz.z)>=1.6:Math.abs(ctx.fund)>=.1;
+    if(crowded) add('fund',10,'Funding rate '+(ctx.fund>0?'+':'')+ctx.fund.toFixed(3)+'%'+(fz?' ('+Math.abs(fz.z).toFixed(1)+'σ vs this coin\'s own normal)':'')+' — one side is heavily crowded'); }
+  /* margin/lending borrow rate (OKX, per-coin, best-effort — see parseOkxIrate): no fixed-number fallback here on purpose, unlike funding above — this source's
+     normal range isn't independently verified, so until there is enough of THIS coin's own history to compare against, it simply says nothing rather than guess. */
+  if(ctx.irateZ&&Math.abs(ctx.irateZ.z)>=1.6) add('irate',8,'Margin/lending borrow rate for this coin is '+Math.abs(ctx.irateZ.z).toFixed(1)+'σ '+(ctx.irateZ.z>0?'above':'below')+' its own recent normal — unusual borrow demand');
   if(deep){
     if(deep.xex&&deep.xex.dev!=null&&Math.abs(deep.xex.dev)>=.6) add('xdev',15,'Price differs '+deep.xex.dev.toFixed(2)+'% from another venue — exchange-specific move');
     if(deep.book&&deep.book.spoof) add('spoof',20,deep.book.spoof);
@@ -4893,7 +4898,11 @@ function derivAnalysis(d){
       if(rising&&px>=-.2){ s+=.2; tx.push('open interest +'+out.oiChg30.toFixed(1)+'% in 30 min — new '+(dir>0?'longs':'shorts')+' entering'); }
       else if(falling&&px>.5){ s-=.1; tx.push('open interest '+out.oiChg30.toFixed(1)+'% while price '+(dir>0?'rises':'falls')+' — '+(dir>0?'short covering':'long closing')+', not fresh '+(dir>0?'buying':'selling')); }
       else tx.push('open interest '+(out.oiChg30>=0?'+':'')+out.oiChg30.toFixed(1)+'% in 30 min'); }
-    if(d.fund!=null){ const f=d.fund*dir; if(d.fund*dir>.08){ s-=.2; tx.push('funding '+d.fund.toFixed(3)+'% — crowd already positioned this way'); } else if(f<-.02){ s+=.15; tx.push('funding '+d.fund.toFixed(3)+'% — the other side pays (squeeze fuel)'); } else tx.push('funding '+d.fund.toFixed(3)+'% neutral'); }
+    if(d.fund!=null){ const fz=d.fundZ, f=d.fund*dir, fd=fz?fz.z*dir:null, rel=fz?' ('+fz.z.toFixed(1)+'σ vs normal)':'';
+      const crowdedWithMe=fd!=null?fd>1.2:f>.08, squeezeFuel=fd!=null?fd<-.3:f<-.02;
+      if(crowdedWithMe){ s-=.2; tx.push('funding '+d.fund.toFixed(3)+'%'+rel+' — crowd already positioned this way'); }
+      else if(squeezeFuel){ s+=.15; tx.push('funding '+d.fund.toFixed(3)+'%'+rel+' — the other side pays (squeeze fuel)'); }
+      else tx.push('funding '+d.fund.toFixed(3)+'%'+rel+' neutral'); }
     if(out.ls!=null){ if(dir>0?out.ls>2:out.ls<.55){ s-=.15; tx.push('crowd long/short '+out.ls.toFixed(2)+' — one-sided'); } else if(dir>0?out.ls<.9:out.ls>1.3){ s+=.1; tx.push('crowd long/short '+out.ls.toFixed(2)+' — opposite side crowded'); } }
     if(out.taker!=null){ if(dir>0?out.taker>1.1:out.taker<.9){ s+=.15; tx.push('taker buy/sell ratio '+out.taker.toFixed(2)); } }
     if(out.liq&&out.liq.total>0){ const own=dir>0?out.liq.shortShare:1-out.liq.shortShare;
@@ -6241,10 +6250,10 @@ function briefTake(s){
 }
 /* the whole brief of a signal (a pipeline test signal says so instead of pretending to be a setup) */
 function cardBrief(s){
-  if(!s) return {model:'',ev:[],take:''};
-  if(s.src==='test') return {model:'Pipeline test signal',ev:['not produced by the evidence engine · excluded from every statistic'],take:''};
-  let model='', ev=[], take=''; try{ model=briefModel(s); }catch(e){ model=_bt(s.label||s.etype||'',46); } try{ ev=briefEvidence(s); }catch(e){ ev=[]; } try{ take=briefTake(s); }catch(e){ take=''; }
-  return {model:model||_bt(s.etype||s.label||'Signal',46),ev,take};
+  if(!s) return {model:'',ev:[],take:'',against:null};
+  if(s.src==='test') return {model:'Pipeline test signal',ev:['not produced by the evidence engine · excluded from every statistic'],take:'',against:null};
+  let model='', ev=[], take='', against=null; try{ model=briefModel(s); }catch(e){ model=_bt(s.label||s.etype||'',46); } try{ ev=briefEvidence(s); }catch(e){ ev=[]; } try{ take=briefTake(s); }catch(e){ take=''; } try{ const sa=strongestAgainst(s); against=sa&&sa.p<=-5?_bt(sa.txt,80):null; }catch(e){ against=null; }
+  return {model:model||_bt(s.etype||s.label||'Signal',46),ev,take,against};
 }
 if(typeof module!=='undefined') module.exports={BR_NAME,BR_ORDER,briefParts,briefModel,briefEvidence,briefTake,cardBrief};
 
@@ -6539,7 +6548,9 @@ function shieldFor(x){
   const nowS=x.nowS; sh.hist=x.day?coinHistory(x.day,nowS):null;
   if(sh.hist&&sh.hist.known) add('hist',cat==='crypto'?sh.hist.pts:Math.round(sh.hist.pts/2),sh.hist.pts>=6?'the coin has a pump-and-dump record ('+sh.hist.pumps+' pump days, '+sh.hist.blow+' given back by the close)':'');
   if(x.ageDays!=null&&x.ageDays<7) add('new',14,'listed '+Math.max(0,Math.floor(x.ageDays))+' days ago — new listings are the most manipulated'); else if(x.ageDays!=null&&x.ageDays<30) add('new',8,'listed '+Math.floor(x.ageDays)+' days ago');
-  if(_sf(x.fund)&&Math.abs(x.fund)>=.3) add('fund',10,'funding '+x.fund.toFixed(2)+'% — a crowded side'); else if(_sf(x.fund)&&Math.abs(x.fund)>=.1) add('fund',6,'funding '+x.fund.toFixed(2)+'% — one side is crowded');
+  if(_sf(x.fund)){ const fz=x.fundZ, az=fz?Math.abs(fz.z):null, rel=fz?' ('+az.toFixed(1)+'σ vs normal)':'';
+    if(az!=null?az>=2.2:Math.abs(x.fund)>=.3) add('fund',10,'funding '+x.fund.toFixed(2)+'%'+rel+' — a crowded side');
+    else if(az!=null?az>=1.3:Math.abs(x.fund)>=.1) add('fund',6,'funding '+x.fund.toFixed(2)+'%'+rel+' — one side is crowded'); }
   if(x.man&&x.man.risk>0) add('live',Math.min(30,Math.round(.3*x.man.risk)),'live tells: '+(x.man.flags||[]).map(f=>f.k).join(', '));
   if(x.deriv&&x.deriv.squeeze) add('squeeze',6,'the move is fuelled by liquidations ('+(x.deriv.squeeze>0?'a short squeeze':'a long flush')+')');
   sh.session=sessionState(cat,nowS); if(sh.session.state==='CLOSED') add('session',22,sh.session.txt); else if(sh.session.state==='THIN') add('session',10,sh.session.txt);
@@ -7871,7 +7882,7 @@ const NET={
 const STABLES=new Set(['USDC','FDUSD','TUSD','USDP','DAI','BUSD','USDD','USDE','USD1','EUR','AEUR','EURI','UST','USTC','PYUSD','XUSD','BFUSD','RLUSD']);
 const MK={
   syms:new Map(), offset:0, conns:{}, health:{}, cnt:{msg:0,bars:0,reconn:0,req:0,err:0}, lastMsg:0, hydrate:{done:0,total:0,running:false},
-  liq:new Map(), xex:{bybit:new Map(),okx:new Map(),at:0}, macro:{}, deepSet:[], deep:new Map(), fp:new Map(), sel:null,
+  liq:new Map(), xex:{bybit:new Map(),okx:new Map(),at:0}, irate:new Map(), macro:{}, deepSet:[], deep:new Map(), fp:new Map(), sel:null,
   onBar:null, onTick:null, onStatus:null, onUniverse:null, log:[], wsOK:false, pollMode:false
 };
 const nowMs=()=>Date.now()+MK.offset, nowSec=()=>Math.floor(nowMs()/1000);
@@ -7981,9 +7992,65 @@ async function loadBybitUniverse(covered,first,seen){
     MK.health.bybitU=true; return n;
   }catch(e){ MK.health.bybitU=false; mlog('Bybit market list failed: '+e.message+' — Binance markets are unaffected','warn'); return keep(); }
 }
+/* FUNDING RATE — per-coin relative read (2026-12-18): every coin's funding has been fetched live from Bybit on each ticker poll all along (applyBybitTickers below) and already feeds manipCheck / derivAnalysis / shieldFor —
+   but each of those three only ever compared it to one fixed number (e.g. >=.1%), the same bar for a quiet major and a structurally-hot small-cap alike. This keeps a short rolling history of the SAME field already being
+   fetched (no new request) and turns it into a z-score: how unusual is the CURRENT reading for THIS coin's own recent normal. With fewer than FUND_MIN_N distinct readings yet (a newly tracked coin, or funding that has
+   simply not moved) fundZ() returns null and all three call sites fall back to their original fixed-threshold behaviour exactly as before — nothing regresses, it only gets sharper once there is history to compare against. */
+const FUND_MIN_N=8, FUND_HIST_CAP=40;
+function fundHistPush(rec,fund){
+  if(fund==null||!isFinite(fund)) return;
+  const h=rec.fundHist||(rec.fundHist=[]);
+  if(!h.length||h[h.length-1]!==fund) h.push(fund);        // store on real change only — avoids padding the sample with repeats of an unchanged reading
+  if(h.length>FUND_HIST_CAP) h.splice(0,h.length-FUND_HIST_CAP);
+}
+function fundZ(rec){
+  const h=rec&&rec.fundHist; if(!h||h.length<FUND_MIN_N||rec.fund==null) return null;
+  const m=mean(h), sd=Math.sqrt(mean(h.map(x=>(x-m)*(x-m))));
+  if(!(sd>1e-6)) return null;                               // no real spread yet — stay with the fixed fallback rather than divide by ~0
+  return {z:(rec.fund-m)/sd,mean:m,sd,n:h.length};
+}
 /* tickers → quote volume, 24h change, funding for the Bybit-only markets (the same payload also feeds the cross-venue check, so no extra request is needed) */
 function applyBybitTickers(map){
-  MK.syms.forEach(r=>{ if(r.venue!=='B') return; const t=map.get(r.sym); if(!t) return; r.q24=t.q24; r.chg24=t.chg24; r.fund=t.fund; if(!(r.last>0)) r.last=t.px; });
+  MK.syms.forEach(r=>{ if(r.venue!=='B') return; const t=map.get(r.sym); if(!t) return; r.q24=t.q24; r.chg24=t.chg24; r.fund=t.fund; fundHistPush(r,t.fund); if(!(r.last>0)) r.last=t.px; });
+}
+/* MARGIN/LENDING BORROW RATE — per-coin (2026-12-18): confirmed with the user this is a DIFFERENT metric from funding rate, not macro/Fed rates — a per-currency
+   cost-to-borrow read from OKX's public margin endpoint (no login/API key: same no-auth class of request this app already makes to OKX for the price cross-check
+   below). The exact live response shape could not be directly fetched and verified from this sandbox (only corroborated from secondary sources: a third-party
+   SDK's field names and an independent public-endpoint listing, both agreeing on path and on ccy/rate fields) — so parseOkxIrate() is deliberately defensive:
+   anything that does not match the expected shape is skipped silently and the feature simply contributes nothing, exactly like every other best-effort feed in
+   this app (MK.health.irate reports which happened). Same rolling-history → z-score treatment as funding (fundHistPush/fundZ above), so a coin is flagged only
+   when ITS OWN borrow rate is unusual for ITSELF, never against one fixed number guessed for every coin. */
+const IRATE_MIN_N=8, IRATE_HIST_CAP=40;
+function irateHistPush(rec,rate){
+  if(rate==null||!isFinite(rate)) return;
+  const h=rec.irateHist||(rec.irateHist=[]);
+  if(!h.length||h[h.length-1]!==rate) h.push(rate);
+  if(h.length>IRATE_HIST_CAP) h.splice(0,h.length-IRATE_HIST_CAP);
+}
+function irateZ(rec){
+  const h=rec&&rec.irateHist; if(!h||h.length<IRATE_MIN_N||rec.irate==null) return null;
+  const m=mean(h), sd=Math.sqrt(mean(h.map(x=>(x-m)*(x-m))));
+  if(!(sd>1e-6)) return null;
+  return {z:(rec.irate-m)/sd,mean:m,sd,n:h.length};
+}
+function parseOkxIrate(resp){
+  const out=new Map();
+  try{
+    const d=resp&&resp.data;
+    const basic=d&&d[0]&&Array.isArray(d[0].basic)?d[0].basic:null;
+    if(!basic) return out;
+    basic.forEach(b=>{
+      if(!b) return;
+      const ccy=b.ccy!=null?b.ccy:b.Ccy;
+      const rateRaw=b.rate!=null?b.rate:b.Rate;
+      const rate=+rateRaw;
+      if(ccy&&isFinite(rate)) out.set(String(ccy).toUpperCase(),rate);
+    });
+  }catch(e){}
+  return out;
+}
+function applyIrate(){
+  MK.syms.forEach(r=>{ const rate=MK.irate.get(stripMult(r.base)); if(rate==null) return; r.irate=rate; irateHistPush(r,rate); });
 }
 
 /* ---------------- bars ---------------- */
@@ -8173,9 +8240,10 @@ async function refreshTickers(){
 
 /* ---------------- other venues + macro ---------------- */
 async function refreshXex(){
-  const R=await Promise.allSettled([jget(NET.bybit+'/v5/market/tickers?category=linear','X',1,1),jget(NET.okx+'/api/v5/market/tickers?instType=SWAP','X',1,1)]);
+  const R=await Promise.allSettled([jget(NET.bybit+'/v5/market/tickers?category=linear','X',1,1),jget(NET.okx+'/api/v5/market/tickers?instType=SWAP','X',1,1),jget(NET.okx+'/api/v5/public/interest-rate-loan-quota','X',1,1)]);
   if(R[0].status==='fulfilled'&&R[0].value&&R[0].value.result){ const m=new Map(); R[0].value.result.list.forEach(x=>{ m.set(x.symbol,{px:+x.lastPrice,chg24:+x.price24hPcnt*100,fund:+x.fundingRate*100,oiUsd:+x.openInterestValue,q24:+x.turnover24h}); }); MK.xex.bybit=m; MK.health.bybit=true; try{ applyBybitTickers(bybitTickers(R[0].value)); MK.health.bybitT=true; }catch(e){ MK.health.bybitT=false; } } else MK.health.bybit=false;
   if(R[1].status==='fulfilled'&&R[1].value&&R[1].value.data){ const m=new Map(); R[1].value.data.forEach(x=>{ if(!/-USDT-SWAP$/.test(x.instId)) return; const o=+x.open24h, l=+x.last; m.set(x.instId.replace('-USDT-SWAP','USDT'),{px:l,chg24:o>0?(l/o-1)*100:0,q24:+x.volCcy24h}); }); MK.xex.okx=m; MK.health.okx=true; } else MK.health.okx=false;
+  if(R[2].status==='fulfilled'&&R[2].value){ const m=parseOkxIrate(R[2].value); if(m.size){ MK.irate=m; applyIrate(); MK.health.irate=true; } else MK.health.irate=false; } else MK.health.irate=false;
   MK.xex.at=Date.now();
 }
 function xexFor(rec){
@@ -8214,7 +8282,7 @@ function buildExtra(rec,ev){
   if(d.book&&Date.now()-d.bookAt<90000) ex.book=d.book;
   if(d.oi||d.ls||d.taker||rec.fund!=null){
     const liqs=(MK.liq.get(rec.sym)||[]).filter(x=>Date.now()-x.t<900000);
-    ex.deriv=derivAnalysis({oi:d.oi,ls:d.ls,taker:d.taker,fund:rec.fund,liqs,ret15:ev?ev.M.up.ret15:0,q24:rec.q24});
+    ex.deriv=derivAnalysis({oi:d.oi,ls:d.ls,taker:d.taker,fund:rec.fund,fundZ:fundZ(rec),liqs,ret15:ev?ev.M.up.ret15:0,q24:rec.q24});
   }
   const x=xexFor(rec); if(x) ex.xex=x;
   /* spot vs futures on Binance: folded into the cross-venue family (it is a different venue, so it is independent of the aggressor flow on the perpetual) */
@@ -8369,7 +8437,7 @@ function slimSig(s){ if(s.trade&&s.trade.state==='CLOSED'){ const c=Object.assig
 /* ---------------- evaluation pipeline ---------------- */
 function btcRet(n){ const b=MK.syms.get('BTCUSDT'); if(!b||b.bars.length<n+2) return undefined; const A=b.bars; return (A[A.length-1].c/A[A.length-1-n].c-1)*100; }
 /* btcBars: the BTC 1-minute buffer, used for the SMT-divergence and relative-value engines (never for the coin's own bars) */
-function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,cat:rec.cat||'crypto',volRank:rec.volRank||0,hunt:SET.hunt===false?false:SET.hunt==='widen'?true:'wait',q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
+function ctxFor(rec){ const b=MK.syms.get('BTCUSDT'); return {noFlow:!!rec.noFlow,cat:rec.cat||'crypto',volRank:rec.volRank||0,hunt:SET.hunt===false?false:SET.hunt==='widen'?true:'wait',q24:rec.q24,btc15:btcRet(15),breadth:MKT.breadth15,fund:rec.fund,fundZ:fundZ(rec),irate:rec.irate,irateZ:irateZ(rec),ageDays:rec.ageDays,fresh:!rec.stale,btcBars:b&&b.bars&&b.bars.length>=400?b.bars:null,isBtc:rec.sym==='BTCUSDT'}; }
 /* engine-led mode: is there an engine setup strong enough to be worth running the gates on? */
 function engineReady(ev,dir,P){ const e=ev&&ev.deep&&ev.deep.eng?(dir>0?ev.deep.eng.up:ev.deep.eng.dn):null; return !!(e&&e.top&&e.top.strength>=(P.engMin||.6)); }
 /* RADAR of engine setups: an engine reports a setup on one timeframe right now, but no signal exists yet. For each one: what is it still waiting for?
@@ -8406,6 +8474,7 @@ function evalRec(rec){
   const ctx=ctxFor(rec); rec.st.extra=rec.deepWanted?buildExtra(rec,rec.ev):null;
   const P0=PRESETS[presetKeyFor(rec)]||PRESETS.BALANCED, ev=evaluateFull(bars,L,ctx,rec.st,{indep:!!P0.indep}); if(!ev) return; EVALS++; DIAG.evals++;
   const prevUp=rec.ev?rec.ev.up.stage:0, prevDn=rec.ev?rec.ev.dn.stage:0; rec.evL=L; rec.evT=bars[L].t; rec.ev=ev; rec.ctx=ctx;
+  try{ volJournalTick(rec,ev); }catch(e){}                            /* always-on volume/pressure journal — independent of signals, stage or RUN.on */
   const t=bars[L].t+60;
   /* stage alerts (for tracking whether early alerts really precede moves) — silent while the scanner is switched off */
   if(RUN.on) [[ev.up,1,prevUp],[ev.dn,-1,prevDn]].forEach(([sc,dir,pv])=>{
@@ -8541,7 +8610,7 @@ function toClassB(sig,id,msgs){
 /* the manipulation shield of one coin in one direction (mi_manip.js): its tier, own daily record, the phase of its fast leg, the market's hours.  Needs nothing the pipeline has not already loaded; absent data is simply absent. */
 function shieldOf(rec,dir){
   const raw=rec.htfRaw||{}, d1=raw['1d']&&raw['1d'].bars, r15=raw['15m']&&raw['15m'].bars, mx=rec.venue==='F'&&MK.deep.get(rec.sym)?buildExtra(rec,rec.ev):null;
-  return shieldFor({cat:rec.cat||'crypto',q24:rec.q24||0,volRank:rec.volRank||0,day:d1||null,ageDays:rec.ageDays,fund:rec.fund,man:rec.ev&&rec.ev.man,deriv:mx&&mx.deriv,nowS:nowSec(),b1:rec.bars,raw15:r15||null,dir});
+  return shieldFor({cat:rec.cat||'crypto',q24:rec.q24||0,volRank:rec.volRank||0,day:d1||null,ageDays:rec.ageDays,fund:rec.fund,fundZ:fundZ(rec),man:rec.ev&&rec.ev.man,deriv:mx&&mx.deriv,nowS:nowSec(),b1:rec.bars,raw15:r15||null,dir});
 }
 /* EDGE GATE (mi_edge.js): a signal that rests on a liquidity raid is held back when the engine's own measurement says raids FAIL on this market right now (its group's 90 % interval lies entirely below 50 %).
    Unknown / unclear / works pass untouched.  The held setup is followed as a shadow trade (audit group "edge").  SET.edge = 'off' switches the hold off; the study itself always runs. */
@@ -9688,6 +9757,17 @@ function qualityDetail(s){
   const u=s.uq; if(!u) return '';
   return '<div class="note" style="margin-top:6px"><b>Quality '+u.score+' / 100 — '+esc(u.tier)+'.</b> A rank, not a probability; Performance → “By unified quality” shows whether higher scores really win more.<ul class="ev">'+u.parts.map(x=>'<li class="'+(x.p<0?'no':'ok')+'"><b>'+(x.p>0?'+':'')+x.p+':</b> '+esc(x.txt)+'</li>').join('')+'</ul></div>';
 }
+/* SELF-CRITICISM, surfaced (2026-12-18): unifiedQuality() already computes and weighs every reason a signal could be wrong (uq.parts, p<0) — qualityRow()
+   already shows the top-2 of those on the FULL card. The compact card (what is actually scrolled/scanned in the list) showed none of it: briefTake()'s
+   "Watch:" clause only checked a few hardcoded fields in a fixed order, so a bigger, differently-sourced objection in uq.parts could be invisible there even
+   while a minor one happened to get mentioned. strongestAgainst() reuses the exact same already-computed ranking, just picks the single worst of it, so the
+   compact card's "strongest case against" is never a different, weaker answer than the full card's own quality breakdown would give. A -5 floor keeps this
+   to genuinely significant objections — not every small, routine penalty — so it does not turn into noise on every single card. */
+function strongestAgainst(s){
+  const u=s&&s.uq; if(!u||!u.parts) return null;
+  const neg=u.parts.filter(x=>x&&isFinite(x.p)&&x.p<0).sort((a,b)=>a.p-b.p);
+  return neg.length?neg[0]:null;
+}
 function microRow(s){
   const m=s.micro; if(!m) return '';
   const ok=m.checked&&m.checked.length;
@@ -9712,6 +9792,15 @@ function shieldRow(s){
 function raidRow(s){
   const t=s.trap; if(!t) return '';
   return '<div class="basis liq" title="raid first: the stop-liquidity near the entry was taken before this signal; the stop sits beyond the raid wick, not further away"><span>RAID</span><b>taken '+t.age+' candle'+(t.age===1?'':'s')+' ago · '+esc(t.txt||'')+'</b><em>stop beyond the wick '+esc(pf(t.wick))+'</em></div>';
+}
+/* 2026-12-17: the stop-hunt-protection and tactical-stop logic in makePlan already runs on every signal (stacked-liquidity-pool walk, or a nearer compromise stop when the real invalidation level is far) —
+   it was only ever written into the raw gates list (collapsed, mixed with ~20 unrelated confirmation checks). This surfaces it as its own visible row, same as raidRow above, reusing the already-computed plan.hunt / plan.tac — no new detection, no new logic. */
+function huntRow(s){
+  const p=s.plan; if(!p) return ''; const h=p.hunt, t=p.tac&&!p.tooWide?p.tac:null;
+  if(!h&&!t) return '';
+  const hb=h?'<b>moved '+(h.stack>1?'past '+h.stack+' stacked liquidity pools (through '+esc(h.pool)+')':'past the pool it sat on: '+esc(h.pool))+' ('+esc(h.st)+')</b><em>'+esc(pf(h.from))+' → '+esc(pf(h.to))+' so the usual raid wick does not take it'+(h.mul>1?' · raids run deeper here ×'+h.mul:'')+'</em>':'';
+  const tb=t?'<i class="neg">tactical: the real invalidation ('+esc(pf(t.sl))+') is '+t.atr.toFixed(1)+' ATR away — this stop is the nearer '+(t.kind==='atr'?'3-ATR stop':'recent extreme')+'</i>':'';
+  return '<div class="basis liq" title="how this stop was placed around detected liquidity pools and the setup\'s real invalidation level"><span>STOP LOGIC</span>'+hb+tb+'</div>';
 }
 function liqRow(s){
   const l=s.liq; if(!l||!l.parts||!l.parts.length) return '';
@@ -9744,7 +9833,7 @@ function sigCard(s){
   const fresh=UI.arrived[s.id]&&Date.now()-UI.arrived[s.id]<6000, recent=t.state!=='CLOSED'&&nowSec()-s.t<600, aging=t.state==='OPEN'&&t.maxBars>0&&t.bars/t.maxBars>=.8, cls=(L?'buy':'sell')+(t.outcome==='WIN'?' win':t.outcome==='LOSS'?' loss':'')+(fresh?' just-arrived':'')+(recent?' recent-sig':'')+(aging?' aging-sig':'');
   const Rv0=t.state==='OPEN'?(lr==null?null:lr+0):t.state==='CLOSED'?t.R:null, Rv=Rv0!=null&&isFinite(Rv0)?Rv0:null;
   const st=t.state==='PENDING'?'waiting for the next candle open':t.state==='OPEN'?'open'+(t.hit[0]?' · TP1 reached':'')+(t.hit[1]?' · TP2 reached':''):String(t.outcome||'closed').toLowerCase();
-  const badges=(recent?'<span class="badge new-sig" title="issued in the last 10 minutes">● NEW</span>':'')+(s.age>0?'<span class="badge age-lag" title="the underlying '+esc(s.tf||'')+' structure that triggered this signal already formed '+s.age+' '+esc(s.tf||'')+' candle'+(s.age===1?'':'s')+' ago, not on the one that just closed — real price can already have moved in that gap, which is often why a signal shows R profit right from when it first appears">⧗ trigger '+s.age+'c old</span>':'')+(s.learned&&s.learned.votes.length?'<span class="badge '+(s.learned.against>0?'learn-against':'learn-agree')+'" title="the Playbook / Pattern memory / Scenario memory engines were asked independently what they think of this exact candle, not only when it is their own signal: '+s.learned.votes.map(v=>esc(v.name)+' '+(v.dir===s.dir?'agrees':'is against')).join(' · ')+'. A ranking of how many already-validated, self-learning judges line up with this trade, not a probability.">🧩 '+(s.learned.against>0?'learned: split':s.learned.agree+'/'+s.learned.votes.length+' learned agree')+'</span>':'')+(aging?'<span class="badge aging-sig" title="open a while — nearing this timeframe\'s time-based exit">● AGING</span>':'')+(test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
+  const badges=(recent?'<span class="badge new-sig" title="issued in the last 10 minutes">● NEW</span>':'')+(s.age>0?'<span class="badge age-lag" title="the underlying '+esc(s.tf||'')+' structure that triggered this signal already formed '+s.age+' '+esc(s.tf||'')+' candle'+(s.age===1?'':'s')+' ago, not on the one that just closed — real price can already have moved in that gap, which is often why a signal shows R profit right from when it first appears">⧗ trigger '+s.age+'c old</span>':'')+(s.learned&&s.learned.votes.length?'<span class="badge '+(s.learned.against>0?'learn-against':'learn-agree')+'" title="the Playbook / Pattern memory / Scenario memory engines were asked independently what they think of this exact candle, not only when it is their own signal: '+s.learned.votes.map(v=>esc(v.name)+' '+(v.dir===s.dir?'agrees':'is against')).join(' · ')+'. A ranking of how many already-validated, self-learning judges line up with this trade, not a probability.">🧩 '+(s.learned.against>0?'learned: split':s.learned.agree+'/'+s.learned.votes.length+' learned agree')+'</span>':'')+(s.plan&&s.plan.hunt?'<span class="badge hunt" title="the stop was moved '+(s.plan.hunt.stack>1?'past '+s.plan.hunt.stack+' stacked liquidity pools':'past the pool it sat on')+' so the usual raid wick does not take it — open the signal for the exact move">🛡 stop past liquidity</span>':(s.plan&&s.plan.tac&&!s.plan.tooWide?'<span class="badge hunt" title="the real invalidation level is further away — this stop is a nearer, tactical compromise; open the signal for details">⚠ tactical stop</span>':''))+(aging?'<span class="badge aging-sig" title="open a while — nearing this timeframe\'s time-based exit">● AGING</span>':'')+(test?'<span class="badge test">TEST</span>':'<span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from ('+esc(venueTag(s.venue))+')">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+'</span>'+
     (sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+
     (s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+
     (s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — open the signal for the details">CLASS B</span>':'')+
@@ -9752,7 +9841,7 @@ function sigCard(s){
     '<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">'+esc(s.grade||'C')+'</span>');
   return '<div class="signal-card compact '+cls+'" data-id="'+esc(s.id)+'" role="button" tabindex="0" aria-label="Open the full signal"><div class="cc-top"><span class="nm" data-sym="'+esc(s.sym)+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+badges+
     '<span class="cc-px" title="'+esc(st)+'">'+(Rv!=null?'<b class="'+(Rv>=0?'up':'dn')+'">'+(Rv>=0?'+':'')+Rv.toFixed(2)+'R</b> · ':'')+pf(px)+' · '+ago(nowSec()-s.t)+'</span></div>'+
-    '<div class="cc-model">'+esc(b.model)+'</div>'+(b.ev.length?'<div class="cc-ev">'+b.ev.map(esc).join(' · ')+'</div>':'')+(b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+'</div>';
+    '<div class="cc-model">'+esc(b.model)+'</div>'+(b.ev.length?'<div class="cc-ev">'+b.ev.map(esc).join(' · ')+'</div>':'')+(b.take?'<div class="cc-take">'+esc(b.take)+'</div>':'')+(b.against?'<div class="cc-ev against">⚠ <b>Case against:</b> '+esc(b.against)+'</div>':'')+'</div>';
 }
 /* THE FULL CARD: every number, level, evidence line, gate and lifecycle event of a signal — shown in the detail view */
 function sigFull(s){
@@ -9766,7 +9855,7 @@ function sigFull(s){
   const ev=s.events||[];
   return '<div class="signal-card '+cls+'" data-id="'+esc(s.id)+'"><div class="card-header"><span class="nm" data-sym="'+s.sym+'">'+esc(symName(r))+'</span><span class="badge '+(L?'buy':'sell')+'">'+(L?'LONG':'SHORT')+'</span>'+(test?'<span class="badge test">TEST</span>':'<span class="badge etype">'+esc(s.etype||'Signal')+'</span><span class="badge tf" title="candle size the setup was detected on · trade category · exchange the price comes from">'+esc(s.tf||'1m')+' '+esc((TF_CAT[s.tf||'1m']||'').toLowerCase())+' · '+venueTag(s.venue)+'</span>'+(sigCat(s)!=='crypto'?'<span class="badge mcat" title="'+esc(CAT_NAME[sigCat(s)]||'')+' — a TradFi perpetual traded on the crypto exchange">'+esc(marketTitle(r.base||s.sym.replace(/USDT$/,''))||CAT_SHORT[sigCat(s)]||'')+'</span>':'')+(s.ss?'<span class="badge ss" title="SS-grade 1-minute setup: grade S, fully confirmed, every higher timeframe aligned, no order-book or liquidity warning — a ranking, not a probability">SS</span>':'')+(s.noFlow?'<span class="badge nf" title="This exchange\'s candles carry no taker-buy volume or trade count, so order-flow evidence is not available for this coin. The setup comes from the engines alone.">no taker-flow data</span>':'')+(s.cls==='B'?'<span class="badge clsb" title="Class B: the engine setup is confirmed and every risk gate passed, but a confirmation is short — see the note on the card">CLASS B</span>':'')+'<span class="badge tier-'+esc(s.grade||'C')+'" title="evidence grade — a ranking of how much independent evidence agrees, not a probability">GRADE '+esc(s.grade||'C')+'</span>'+(s.mode==='ENGINE'&&s.eng?'<span class="badge eng" title="a setup raised by one engine on its own — see the Engines tab">⚙ '+esc(s.eng.id)+' · '+esc(s.eng.name)+'</span>':'<span class="badge '+(s.stage>=4?'confirmed s4':'prov')+'">'+esc(s.label)+'</span>')+(s.conv?'<span class="badge conv-'+esc(s.conv)+'" title="institutional conviction tier — a rule-based ranking, not a probability">'+esc(tierName(s.conv))+'</span>':''))+'<span class="px">'+pf(px)+'<br>'+ago(nowSec()-s.t)+' ago</span></div>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap">'+(s.regime&&s.regime!=='UNKNOWN'?'<span class="badge regime">'+esc(s.regime.replace('_',' '))+'</span>':'')+(s.sess?'<span class="badge regime">'+esc(s.sess)+'</span>':'')+'<span class="badge htf-'+esc(s.htfTag||'UNKNOWN')+'">HTF '+esc(s.htfTag||'UNKNOWN')+'</span>'+(s.tier?'<span class="badge tier-C">'+esc(tierTxt(s.tier))+' liquidity</span>':'')+'</div>'+
-    (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+raidRow(s)+liqRow(s)+microRow(s))+
+    (test?'':basisRow(s)+storyRow(s)+structRow(s)+shieldRow(s)+qualityRow(s)+raidRow(s)+huntRow(s)+liqRow(s)+microRow(s))+
     (test?'':classBanner(s))+
     (test?'':prioBanner(s.prio))+
     (test?'':htfRow(s))+
@@ -9809,7 +9898,7 @@ function renderMarkets(){
 function srcPill(name,ok){ return '<span class="src '+(ok===true?'ok':ok===false?'bad':'')+'"><i></i>'+name+'</span>'; }
 function renderSystem(){
   const H=MK.health, conns=Object.values(MK.conns), fa=feedAudit(), htfN=recs().filter(r=>r.htf&&r.htf.ok).length;
-  setHTML('healthBox',healthStrip()+'<div>'+srcPill('Binance futures REST',H.fapi)+srcPill('Binance spot REST',H.spot)+srcPill('24h tickers',H.fapiT)+srcPill('Bybit prices (cross-check)',H.bybit)+srcPill('Bybit market list',H.bybitU)+srcPill('Bybit tickers',H.bybitT)+srcPill('OKX',H.okx)+srcPill('Fear &amp; Greed',H.fng)+srcPill('Global market (CoinPaprika)',H.global)+srcPill('Server clock',H.time)+'</div>'+
+  setHTML('healthBox',healthStrip()+'<div>'+srcPill('Binance futures REST',H.fapi)+srcPill('Binance spot REST',H.spot)+srcPill('24h tickers',H.fapiT)+srcPill('Bybit prices (cross-check)',H.bybit)+srcPill('Bybit market list',H.bybitU)+srcPill('Bybit tickers',H.bybitT)+srcPill('OKX',H.okx)+srcPill('OKX margin rate',H.irate)+srcPill('Fear &amp; Greed',H.fng)+srcPill('Global market (CoinPaprika)',H.global)+srcPill('Server clock',H.time)+'</div>'+
     '<div style="margin-top:10px">'+conns.map(c=>'<span class="src '+(c.ok?'ok':'bad')+'"><i></i>WS '+esc(c.name)+'</span>').join('')+'</div>'+
     '<table class="t" style="margin-top:12px"><tr><td>Messages received</td><td>'+MK.cnt.msg.toLocaleString()+'</td><td>Candles closed</td><td>'+MK.cnt.bars.toLocaleString()+'</td></tr><tr><td>REST requests</td><td>'+MK.cnt.req+' ('+MK.cnt.err+' errors)</td><td>Reconnects</td><td>'+MK.cnt.reconn+'</td></tr><tr><td>Evaluations</td><td>'+EVALS.toLocaleString()+'</td><td>Engine errors</td><td>'+ERR+'</td></tr><tr><td>Stale markets</td><td>'+(MKT.stale||0)+'</td><td>Clock offset</td><td>'+MK.offset+' ms</td></tr><tr><td>Coins with multi-timeframe data</td><td>'+htfN+'</td><td>Feed audit</td><td>'+(fa.ok?'<b class="up">consistent</b>':'<b class="dn">inconsistent</b>')+'</td></tr><tr><td>Mode</td><td colspan="3">'+(MK.pollMode?'<b class="amb">REST polling (sockets unreachable) — top 60 coins only</b>':MK.wsOK?'<b class="up">Live WebSocket streams</b>':'<b class="amb">Connecting…</b>')+'</td></tr></table>');
   $('healthSub').textContent=(MK.counts?MK.counts.total+' markets':'');
@@ -10149,6 +10238,142 @@ function runSelfTest(){
     const r={playM:/sc\.playM=m/.test(playSrc),memR:/sc\.memR=R/.test(memSrc),scnR:/sc\.scnR=R/.test(scnSrc),learnB:/tr\.learnB=/.test(addSrc),consBlock:/consBlock\(\)/.test(learnSrc),breakdown:/t\.learnB/.test(bdSrc)};
     return {ok:r.playM&&r.memR&&r.scnR&&r.learnB&&r.consBlock&&r.breakdown,detail:JSON.stringify(r)};
   });
+  T('Stop-hunt / tactical-stop reasoning (2026-12-17 addition): makePlan already computes exactly how a stop was moved around a detected liquidity pool (plan.hunt) or kept as a nearer compromise short of the real invalidation level (plan.tac) — this only renders that already-computed reasoning as its own row, it detects nothing new',()=>{
+    const noPlan=huntRow({}), neither=huntRow({plan:{hunt:null,tac:null,tooWide:false}}),
+      stacked=huntRow({plan:{hunt:{from:100,to:98.5,pool:'42150.0000',st:'sweep',mul:1.4,stack:2},tac:null,tooWide:false}}),
+      single=huntRow({plan:{hunt:{from:100,to:99.2,pool:'41900.0000',st:'tested',mul:1,stack:1},tac:null,tooWide:false}}),
+      tacExt=huntRow({plan:{hunt:null,tac:{sl:95,risk:5,atr:3.2,kind:'extreme'},tooWide:false}}),
+      tacAtr=huntRow({plan:{hunt:null,tac:{sl:90,risk:9,atr:4.5,kind:'atr'},tooWide:false}}),
+      tacTooWide=huntRow({plan:{hunt:null,tac:{sl:90,risk:9,atr:4.5,kind:'atr'},tooWide:true}}),
+      xss=huntRow({plan:{hunt:{from:100,to:99,pool:'<img src=x onerror=1>',st:'sweep',mul:1,stack:1},tac:null,tooWide:false}});
+    const ok=noPlan===''&&neither===''&&tacTooWide===''&&
+      stacked.indexOf('past 2 stacked liquidity pools (through 42150.0000)')>=0&&stacked.indexOf('(sweep)')>=0&&stacked.indexOf(pf(98.5))>=0&&stacked.indexOf('×1.4')>=0&&
+      single.indexOf('the pool it sat on: 41900.0000')>=0&&single.indexOf('raids run deeper')<0&&
+      tacExt.indexOf('tactical:')>=0&&tacExt.indexOf('3.2 ATR')>=0&&tacExt.indexOf('recent extreme')>=0&&
+      tacAtr.indexOf('3-ATR stop')>=0&&
+      xss.indexOf('<img src=x')<0&&xss.indexOf('&lt;img src=x')>=0;
+    return {ok,detail:'stacked='+stacked.slice(0,60)+'… single='+single.slice(0,60)+'… tacExt='+tacExt.slice(0,60)+'…'};
+  });
+  T('Stop-hunt reasoning is wired into both the signal card and its detail view (2026-12-17 addition): the compact card badges whenever plan.hunt / plan.tac is set, and the full card\'s visible row list calls huntRow() — not only the collapsed raw gates dump',()=>{
+    const cardSrc=sigCard.toString(), fullSrc=sigFull.toString();
+    const r={badgeHunt:/s\.plan&&s\.plan\.hunt\?/.test(cardSrc),badgeTac:/s\.plan&&s\.plan\.tac&&!s\.plan\.tooWide/.test(cardSrc),rowCalled:/raidRow\(s\)\+huntRow\(s\)/.test(fullSrc)};
+    return {ok:r.badgeHunt&&r.badgeTac&&r.rowCalled,detail:JSON.stringify(r)};
+  });
+  T('Volume flow journal (2026-12-17 addition): reuses rv5 / bs5 that computeA already computes for every coin every candle — no new detection. Only a coin with real excess volume (≥60% over normal) and a clear buy/sell lean gets a line; the same side is rate-limited to one line per 10 minutes, but a flip to the other side always writes immediately',()=>{
+    const snapVOLJ=VOLJ.slice();
+    try{
+      const noEv=volFlowRead(null), lowVol=volFlowRead({M:{rv5:1.2,bs5:.9}}), balanced=volFlowRead({M:{rv5:2.5,bs5:.52}}),
+        buy=volFlowRead({M:{rv5:2.5,bs5:.65}}), sell=volFlowRead({M:{rv5:4.1,bs5:.30}});
+      const readOk=noEv===null&&lowVol===null&&balanced===null&&
+        buy&&buy.dir==='in'&&/buying pressure/.test(buy.note)&&/picking up/.test(buy.note)&&
+        sell&&sell.dir==='out'&&/selling pressure/.test(sell.note)&&/surging/.test(sell.note);
+      VOLJ=[];
+      const rec={sym:'SELFTEST'+Date.now()};
+      volJournalTick(rec,{M:{rv5:2.5,bs5:.65}});
+      const afterFirst=VOLJ.length;
+      volJournalTick(rec,{M:{rv5:2.6,bs5:.66}});                       // same side, immediately after — must be suppressed
+      const suppressed=VOLJ.length===afterFirst;
+      volJournalTick(rec,{M:{rv5:3.0,bs5:.25}});                       // side flips — must write immediately despite cooldown
+      const flipWrote=VOLJ.length===afterFirst+1&&VOLJ[VOLJ.length-1].dir==='out';
+      const tickOk=afterFirst===1&&suppressed&&flipWrote;
+      return {ok:readOk&&tickOk,detail:'readOk='+readOk+' tickOk='+tickOk};
+    } finally { VOLJ=snapVOLJ; }
+  });
+  T('Volume flow journal is wired into the live per-coin loop, the Self-Learning tab and boot (2026-12-17 addition): every tracked coin\'s candle update calls volJournalTick, renderLearn shows volJournalBlock, and the saved journal is restored on load',()=>{
+    const evalSrc=evalRec.toString(), learnSrc=renderLearn.toString(), bootSrc=boot.toString();
+    const r={tick:/volJournalTick\(rec,ev\)/.test(evalSrc),block:/volJournalBlock\(\)/.test(learnSrc),load:/loadVolJournal\(\)/.test(bootSrc)};
+    return {ok:r.tick&&r.block&&r.load,detail:JSON.stringify(r)};
+  });
+  T('Funding rate is read relative to each coin\'s own recent normal, not one fixed number for every coin (2026-12-18 addition): fundZ() needs real history before it activates, so a coin with too little history falls back to the exact old fixed-threshold behaviour untouched',()=>{
+    const fresh={fund:.15}, noZ1=fundZ(fresh);
+    const flat={fundHist:[],fund:.05}; for(let i=0;i<10;i++) fundHistPush(flat,.05); const noZ2=fundZ(flat);
+    const hot={}; [.07,.08,.09,.08,.07,.09,.08,.09,.07,.08].forEach(f=>{ hot.fund=f; fundHistPush(hot,f); });
+    const atNormal=fundZ(hot);
+    const quiet={}; [.005,.008,.01,.009,.011,.01,.009,.012,.008,.01].forEach(f=>{ quiet.fund=f; fundHistPush(quiet,f); });
+    quiet.fund=.04; const quietSpike=fundZ(quiet);
+    const ok=noZ1===null&&noZ2===null&&atNormal!==null&&Math.abs(atNormal.z)<1.3&&
+      quietSpike!==null&&Math.abs(quietSpike.z)>2&&Math.abs(quiet.fund)<.1;
+    return {ok,detail:'noZ1='+noZ1+' noZ2='+noZ2+' atNormal.z='+(atNormal&&atNormal.z.toFixed(2))+' quietSpike.z='+(quietSpike&&quietSpike.z.toFixed(2))};
+  });
+  T('Funding z-score is wired into history-tracking and all three places that judge crowded funding (2026-12-18 addition): applyBybitTickers feeds the rolling history on every poll, and manipCheck / derivAnalysis / shieldFor each fall back to their original fixed threshold when there is not yet enough history',()=>{
+    const applySrc=applyBybitTickers.toString(), ctxSrc=ctxFor.toString(), manipSrc=manipCheck.toString(), derivSrc=derivAnalysis.toString(), shieldSrc=shieldFor.toString();
+    const r={
+      histPush:/fundHistPush\(r,t\.fund\)/.test(applySrc),
+      ctxZ:/fundZ:fundZ\(rec\)/.test(ctxSrc),
+      manipFallback:/fz\?Math\.abs\(fz\.z\)>=1\.6:Math\.abs\(ctx\.fund\)>=\.1/.test(manipSrc),
+      derivFallback:/fd!=null\?fd>1\.2:f>\.08/.test(derivSrc)&&/fd!=null\?fd<-\.3:f<-\.02/.test(derivSrc),
+      shieldFallback:/az!=null\?az>=2\.2:Math\.abs\(x\.fund\)>=\.3/.test(shieldSrc)&&/az!=null\?az>=1\.3:Math\.abs\(x\.fund\)>=\.1/.test(shieldSrc),
+    };
+    return {ok:r.histPush&&r.ctxZ&&r.manipFallback&&r.derivFallback&&r.shieldFallback,detail:JSON.stringify(r)};
+  });
+  T('Margin/lending borrow rate (per-coin, OKX, 2026-12-18 addition): parseOkxIrate() safely yields nothing on an unexpected response shape instead of guessing, and irateZ() needs real history before it activates',()=>{
+    const parsed=parseOkxIrate({data:[{basic:[{ccy:'BTC',rate:'0.01'},{ccy:'ETH',rate:0.09},{ccy:null,rate:'0.5'}]}]});
+    const wrongShape=parseOkxIrate({data:[{instId:'BTC-USDT-SWAP',last:'1'}]});
+    const garbage=parseOkxIrate({});
+    const fresh={irate:.01}, noZ1=irateZ(fresh);
+    const flat={}; for(let i=0;i<10;i++) irateHistPush(flat,.01); flat.irate=.01; const noZ2=irateZ(flat);
+    const quiet={}; [.0095,.0105,.0098,.0102,.0096,.0104,.0099,.0101,.01].forEach(v=>{ quiet.irate=v; irateHistPush(quiet,v); });
+    const atNormal=irateZ(quiet);
+    const hot={}; [.008,.009,.01,.0095,.0105,.009,.01,.0095].forEach(v=>{ hot.irate=v; irateHistPush(hot,v); });
+    hot.irate=.05; irateHistPush(hot,.05); const spike=irateZ(hot);
+    const ok=parsed.size===2&&parsed.get('BTC')===.01&&parsed.get('ETH')===.09&&wrongShape.size===0&&garbage.size===0&&
+      noZ1===null&&noZ2===null&&atNormal!==null&&Math.abs(atNormal.z)<1.3&&spike!==null&&Math.abs(spike.z)>=1.6;
+    return {ok,detail:'parsed='+parsed.size+' wrongShape='+wrongShape.size+' atNormal.z='+(atNormal&&atNormal.z.toFixed(2))+' spike.z='+(spike&&spike.z.toFixed(2))};
+  });
+  T('Margin/lending borrow rate is wired into the live poll, the per-coin context and the manipulation check — deliberately NOT into derivAnalysis/shieldFor\'s directional scoring yet, since this source\'s exact shape is unverified and no directional edge was specified for it (2026-12-18 addition)',()=>{
+    const xexSrc=refreshXex.toString(), ctxSrc=ctxFor.toString(), manipSrc=manipCheck.toString(), applySrc=applyIrate.toString();
+    const r={
+      fetched:/interest-rate-loan-quota/.test(xexSrc),
+      parsed:/parseOkxIrate\(R\[2\]\.value\)/.test(xexSrc),
+      applied:/applyIrate\(\)/.test(xexSrc),
+      mapping:/stripMult\(r\.base\)/.test(applySrc),
+      ctxWired:/irateZ:irateZ\(rec\)/.test(ctxSrc),
+      manipWired:/ctx\.irateZ&&Math\.abs\(ctx\.irateZ\.z\)>=1\.6/.test(manipSrc),
+    };
+    return {ok:r.fetched&&r.parsed&&r.applied&&r.mapping&&r.ctxWired&&r.manipWired,detail:JSON.stringify(r)};
+  });
+  T('Strategy-variant scoreboard never calls a preset "best" on a thin sample (2026-12-18 addition): bestPreset() needs 10+ simulated trades per preset, prefers real Sharpe numbers over null ones, and falls back to trade count only when no preset has a computable Sharpe',()=>{
+    const r1=bestPreset({});
+    const r2=bestPreset({ELITE:{n:9,sharpe:5},BALANCED:{n:3,sharpe:2}});
+    const r3=bestPreset({ELITE:{n:30,sharpe:-.2},STRICT:{n:4,sharpe:9}});
+    const r4=bestPreset({ELITE:{n:20,sharpe:.3},BALANCED:{n:40,sharpe:.9}});
+    const r5=bestPreset({ELITE:{n:12,sharpe:null},BALANCED:{n:15,sharpe:.1}});
+    const r6=bestPreset({ELITE:{n:12,sharpe:null},STRICT:{n:40,sharpe:null}});
+    const ok=r1===null&&r2===null&&r3==='ELITE'&&r4==='BALANCED'&&r5==='BALANCED'&&r6==='STRICT';
+    return {ok,detail:'r1='+r1+' r2='+r2+' r3='+r3+' r4='+r4+' r5='+r5+' r6='+r6};
+  });
+  T('Strategy-variant scoreboard is wired into Self-Learning and reuses the Backtest Lab\'s own already-saved/restored comparison rather than a new live feed (2026-12-18 addition): renderLearn shows scoreboardBlock, which reads the same BT.trades the Backtest Lab tab reads and reuses its perfTable renderer, with an honest empty state when no back-test has run yet',()=>{
+    const learnSrc=renderLearn.toString(), boardSrc=scoreboardBlock.toString();
+    const r={
+      wired:/scoreboardBlock\(\)/.test(learnSrc),
+      readsBT:/BT\.trades\.forEach/.test(boardSrc),
+      reusesPerfTable:/perfTable\(map/.test(boardSrc),
+      reusesBestPreset:/bestPreset\(map\)/.test(boardSrc),
+      honestEmptyState:/No back-test run yet/.test(boardSrc),
+      honestNotLive:/not a live\/continuous comparison/.test(boardSrc),
+    };
+    return {ok:r.wired&&r.readsBT&&r.reusesPerfTable&&r.reusesBestPreset&&r.honestEmptyState&&r.honestNotLive,detail:JSON.stringify(r)};
+  });
+  T('Self-criticism, surfaced (2026-12-18 addition): strongestAgainst() picks the single worst already-computed quality part (never just the first one in the array), ignores positive parts, tolerates malformed entries, and a -5 floor keeps only genuinely significant objections on the compact card',()=>{
+    const r1=strongestAgainst({});
+    const r2=strongestAgainst({uq:{parts:[]}});
+    const r3=strongestAgainst({uq:{parts:[{k:'setup',p:12,txt:'setup strength 70'},{k:'agree',p:10,txt:'2 schools agree'}]}});
+    const r4=strongestAgainst({uq:{parts:[{k:'tactical',p:-2,txt:'the logical stop is further away'},{k:'oppose',p:-9,txt:'an engine points the other way (72)'},{k:'late',p:-4,txt:'already extended (3.8σ in 15 min)'}]}});
+    const r5=strongestAgainst({uq:{parts:[null,{k:'oppose',p:-9,txt:'an engine points the other way'},undefined]}});
+    const minor=cardBrief({uq:{parts:[{k:'tactical',p:-2,txt:'the logical stop is further away'}]},ev:[]}).against;
+    const major=cardBrief({uq:{parts:[{k:'htf',p:-10,txt:'higher timeframes conflict'}]},ev:[]}).against;
+    const ok=r1===null&&r2===null&&r3===null&&r4&&r4.k==='oppose'&&r5&&r5.k==='oppose'&&minor===null&&major==='higher timeframes conflict';
+    return {ok,detail:'r1='+r1+' r2='+r2+' r3='+r3+' r4='+(r4&&r4.k)+' r5='+(r5&&r5.k)+' minor='+minor+' major='+major};
+  });
+  T('Self-criticism is wired onto the compact signal card, not only the already-expanded full view (2026-12-18 addition): cardBrief exposes against from strongestAgainst with the same -5 floor, and sigCard renders it only when present',()=>{
+    const briefSrc=cardBrief.toString(), cardSrc=sigCard.toString();
+    const r={
+      briefComputes:/strongestAgainst\(s\)/.test(briefSrc),
+      briefFloors:/sa\.p<=-5/.test(briefSrc),
+      cardRenders:/b\.against/.test(cardSrc)&&/Case against/.test(cardSrc),
+    };
+    return {ok:r.briefComputes&&r.briefFloors&&r.cardRenders,detail:JSON.stringify(r)};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -10187,7 +10412,7 @@ const COVER=[
  ['Alerts','Telegram / e-mail / push when the page is closed','na','Needs a server and keys. This app runs only while the browser tab is open.'],
  ['Data','On-chain flows, whale wallets, exchange reserves','na','Needs paid / keyed providers (Glassnode, Nansen, …). Not simulated.'],
  ['Data','News, event calendar, social sentiment (NLP)','na','Needs paid / keyed feeds. Only the free Fear & Greed index and BTC dominance are used. Avoid trading through scheduled events manually.'],
- ['Data','Aggregated liquidation heat-maps, other exchanges\' books and trades','na','Paid data. Bybit and OKX are used only for price / funding cross-checks.'],
+ ['Data','Aggregated liquidation heat-maps, other exchanges\' books and trades','na','Paid data. Bybit and OKX are used for price / funding cross-checks; OKX\'s public margin/lending borrow rate is also read per-coin as a best-effort crowding signal (silently skipped if the feed is unavailable — see OKX margin rate in the health panel).'],
  ['Engines','73-engine registry (the original 50 plus 23 ORBIT extension engines): every signal engine may raise BUY / SELL on its own','partial','Registry lists all 73. 45 candle engines raise signals by themselves (tagged engine + setup, with entry zone, invalidation, targets and evidence) — including the ICT family, VSA, Turtle, Dow, TPO, Elliott, Gann and RSI divergence. 7 live-data engines (order-book, derivatives, other-venue, trade tape) run on candidates only. 17 are context engines that gate, rank or measure the others. 4 are NOT built (listed, never faked): spectral cycles, options/gamma, L2 heat-map history, deep learning. TPO and Elliott are partially built (candle-based, honestly scoped) — not faked and not missing. See the Engines tab.'],
  ['Engines','Engine strength vs real hit-rate','ok','Strength (0–1) only ranks how cleanly a setup is formed. Hit-rate is shown per engine from closed signals the app actually produced (live and back-test), with a 95% interval; a Bayesian rate appears only from 10 outcomes.'],
  ['Engines','Agreement counted by independent cluster','ok','Engines reading the same event (e.g. sweep + inducement + zone reaction) share a cluster and count once — no double-counting as "confirmation".'],
@@ -10490,6 +10715,32 @@ function perfTable(map,labelFn){
   return '<div class="tw"><table class="t"><tr><th></th><th>n</th><th>Win rate [95% CI]</th><th>Avg R</th><th>Profit factor</th><th>Sharpe*</th><th>Sortino*</th><th>TP1 reached</th><th>Avg MFE</th><th>Avg MAE</th><th>False signals</th></tr>'+keys.map(k=>{ const p=map[k]; return '<tr><td>'+esc(labelFn?labelFn(k):k)+'</td><td>'+p.n+'</td><td>'+fCI(p)+'</td><td>'+fR(p.avgR)+'</td><td>'+(p.pf===Infinity?'∞':p.pf.toFixed(2))+'</td><td>'+fRat(p.sharpe)+'</td><td>'+fRat(p.sortino)+'</td><td>'+Math.round(p.tp1Rate*100)+'%</td><td>'+p.avgMFE.toFixed(2)+'R</td><td>'+p.avgMAE.toFixed(2)+'R</td><td>'+Math.round(p.falseRate*100)+'%</td></tr>'; }).join('')+'</table></div>';
 }
 const SHARPE_NOTE='<div class="note">*Sharpe / Sortino here are per-trade ratios (mean R ÷ standard deviation of R, downside deviation for Sortino), not annualised, and are shown only from 5 trades. With few trades they are very noisy.</div>';
+/* STRATEGY VARIANTS scoreboard (2026-12-18): the Backtest Lab already replays Elite/Strict/Balanced/Early/Engine-led side-by-side on the same history
+   (BT.trades, each tagged with its .preset) and already saves/restores that across reloads (saveBT/loadBT in loadAll) — it just had no home outside the
+   Backtest Lab tab. This surfaces the SAME already-computed comparison in Self-Learning, honestly labelled as "from your last back-test", not a live feed:
+   making it continuous would mean re-fetching real history on a timer, which costs real network/battery on a phone for data that mostly hasn't changed —
+   so instead of faking "continuous", this just stops hiding the comparison that already exists. bestPreset() never calls a preset "best" on a thin sample
+   (needs 10+ simulated trades), and prefers Sharpe only when it is actually computable (perf() itself requires 5+ trades for that). */
+function bestPreset(map){
+  const elig=Object.keys(map).filter(k=>map[k].n>=10);
+  if(!elig.length) return null;
+  elig.sort((a,b)=>{ const sa=map[a].sharpe, sb=map[b].sharpe;
+    if(sa==null&&sb==null) return map[b].n-map[a].n;
+    if(sa==null) return 1; if(sb==null) return -1;
+    return sb-sa; });
+  return elig[0];
+}
+function scoreboardBlock(){
+  const by={}; BT.trades.forEach(t=>{ (by[t.preset]=by[t.preset]||[]).push(t); });
+  const have=['ELITE','STRICT','BALANCED','EARLY','ENGINE'].filter(k=>by[k]&&by[k].length);
+  if(!have.length) return '<div class="panel"><div class="ph"><h2>STRATEGY VARIANTS</h2></div><div class="pb"><div class="empty">No back-test run yet — open Backtest Lab and press Run back-test to compare Elite / Strict / Balanced / Early / Engine-led on the same data.</div></div></div>';
+  const map={}; have.forEach(k=>map[k]=perf(by[k]));
+  const best=bestPreset(map);
+  return '<div class="panel"><div class="ph"><h2>STRATEGY VARIANTS</h2><span class="sub">from your last back-test · '+new Date(BT.info.at).toLocaleString()+'</span></div><div class="pb">'+
+    '<div class="note">Active preset: <b>'+esc(PRESETS[SET.preset].name)+'</b>.'+(best?' Best on this back-test so far: <b>'+esc(PRESETS[best].name)+'</b>'+(best===SET.preset?' (same as active).':'.'):' Not enough simulated trades yet to call a best preset (needs 10+ per preset).')+'</div>'+
+    perfTable(map,k=>PRESETS[k].name)+
+    '<div class="note" style="margin-top:8px">This is your last Backtest Lab run, not a live/continuous comparison — the numbers update only when you run it again.</div>'+SHARPE_NOTE+'</div></div>';
+}
 function breakdowns(T){
   const g=(title,fn,lab)=>'<h4 class="mut" style="margin:16px 0 6px">'+title+'</h4>'+perfTable(groupPerf(T,fn),lab);
   return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k)+g('By self-learning consensus (Playbook / Pattern memory / Scenario memory, whichever engine raised the signal)',t=>t.learnB);
@@ -10781,6 +11032,41 @@ function consBlock(){
     return h+'</div></div>';
   }catch(e){ return ''; }
 }
+/* ================================================================
+   VOLUME FLOW JOURNAL (2026-12-17): a lightweight, always-on read of relative volume and buy/sell pressure for every tracked coin, written straight into the Self-Learning tab as a rolling, capped feed —
+   independent of the full signal pipeline (no stage, score, family-count or class gate). Reuses rv5 (volume vs this coin's own normal) and bs5 (raw buy-side share of the last 5 minutes of volume) —
+   both already computed by computeA() for every coin on every candle, whether or not any signal ever fires. No new detection: this only decides which already-measured readings are worth a line, and writes
+   one in plain words. A ranking of "more/less than usual", never a prediction — it is not measured against outcomes the way Playbook / Pattern memory / Scenario memory are. */
+const LS_VOLJ='orbit17_volj1', VOLJ_CAP=300, VOLJ_COOLDOWN=600;                    /* cap: a rolling ticker, not a permanent model. cooldown: the SAME side logs again only after 10 minutes so an ongoing surge does not spam one line per candle — a flip to the other side always writes immediately */
+let VOLJ=[];
+function saveVolJournal(){ try{ localStorage.setItem(LS_VOLJ,JSON.stringify(VOLJ.slice(-VOLJ_CAP))); }catch(e){} }
+function loadVolJournal(){ try{ const a=JSON.parse(localStorage.getItem(LS_VOLJ)||'null'); if(Array.isArray(a)) VOLJ=a.slice(-VOLJ_CAP); }catch(e){} }
+function volFlowRead(ev){
+  if(!ev||!ev.M) return null;
+  const M=ev.M; if(!(M.rv5>=1.6)) return null;                      /* at least 60% more volume than this coin's own normal — a lighter bar than a confirmed signal, on purpose */
+  const bs=M.bs5, skew=bs-.5; if(Math.abs(skew)<.07) return null;    /* same 57/43 split already used elsewhere in this file for "unusual buying volume" — roughly balanced flow is not worth a line */
+  const dir=skew>0?'in':'out', lead=skew>0?'buying':'selling';
+  return {rv5:Math.round(M.rv5*100)/100,bs:Math.round(bs*1000)/1000,dir,
+    note:(M.rv5>=3?'volume surging':'volume picking up')+' ('+M.rv5.toFixed(1)+'× normal), '+lead+' pressure building ('+Math.round(bs*100)+'% of the tape)'};
+}
+function volJournalTick(rec,ev){
+  const r=volFlowRead(ev); if(!r) return;
+  const last=rec.volJ;                                               /* in-memory only, like rec.evT / rec.warm — just a rate-limiter, does not need to survive a reload */
+  if(last&&last.dir===r.dir&&(nowSec()-last.t)<VOLJ_COOLDOWN) return;
+  rec.volJ={t:nowSec(),dir:r.dir};
+  VOLJ.push({t:nowSec(),sym:rec.sym,dir:r.dir,rv5:r.rv5,bs:r.bs,note:r.note});
+  if(VOLJ.length>VOLJ_CAP) VOLJ.splice(0,VOLJ.length-VOLJ_CAP);
+  saveVolJournal();
+}
+function volJournalBlock(){
+  try{
+    const rows=VOLJ.slice(-40).reverse();
+    let h='<div class="panel"><div class="ph"><h2>VOLUME FLOW — CONTINUOUS READ</h2><span class="sub">'+VOLJ.length+' logged this browser</span></div><div class="pb">';
+    h+='<div class="note">An always-on read of relative volume and buy/sell pressure, for every tracked coin, independent of the signal pipeline above — no story score or class needed. Only a coin with at least 60% more volume than its own normal and a clear buy/sell lean gets a line; the same side logs again only after 10 minutes, so this is a feed to watch, not a performance-measured call like the blocks above.</div>';
+    h+=rows.length?'<ul class="ev" style="margin-top:10px">'+rows.map(x=>{ const r=MK.syms.get(x.sym)||{sym:x.sym,base:x.sym.replace(/USDT$/,'')}; return '<li class="'+(x.dir==='in'?'ok':'no')+'">'+hhmm(x.t)+' · <b>'+esc(symName(r))+'</b> — volume '+esc(x.dir)+', '+esc(x.note)+'</li>'; }).join('')+'</ul>':'<div class="note" style="margin-top:10px">Nothing notable yet — this fills in as a coin shows a clear volume / pressure lean.</div>';
+    return h+'</div></div>';
+  }catch(e){ return ''; }
+}
 /* one short line for the Signals tab: the state of both self-learning engines (the cards stay near the top; details are in the Lab and Performance tabs) */
 function learnLine(){
   try{
@@ -10835,7 +11121,7 @@ function renderPerf(){
    Pure presentation — calls the exact same, already-measured functions Performance and the Lab already use; nothing here is computed specially for this tab, and nothing is removed from where it already was. */
 function renderLearn(){
   $('learnWarn').innerHTML='<b>What this page is.</b> Everything below is the engine studying its own real trading history and writing its own rules from it — not a hand-coded assumption. Every number is <u>measured</u> on real candles, with the sample size shown; nothing here is a promise, and a system stays silent rather than guess when it has not seen enough cases yet.';
-  let h=edgeBlock()+playBlock()+memBlock()+scnBlock()+consBlock();
+  let h=edgeBlock()+playBlock()+memBlock()+scnBlock()+consBlock()+volJournalBlock()+scoreboardBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   setHTML('learnBody',h);
 }
@@ -10987,12 +11273,12 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v42 · 2026-12-16';
+const APP_BUILD='v48 · 2026-12-19';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
 async function boot(){
-  stampBuild(); loadAll(); applyMotion(); loadSpot(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
+  stampBuild(); loadAll(); applyMotion(); loadSpot(); loadVolJournal(); bind(); renderSettings(); renderCoverage(); renderScanBtn(); MK.onStatus=renderStatus; showTab('sigs'); setInterval(tick,1000); setInterval(save,30000);
   window.addEventListener('beforeunload',save);
   const ok=await netStart();
   if(!ok){ $('bootText').textContent='Could not reach Binance — check the network connection (the app will keep retrying only after a reload).'; setTimeout(()=>$('bootOverlay').classList.add('off'),4500); }
@@ -11119,104 +11405,6 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{ if(e.target&&e.target.id==='spotAddIn') UI.spotQ=e.target.value; });
 HOOKS.spot=(sym,changed)=>{ saveSpot(); if(changed&&SET.popMode!=='off'){ const a=SPOTRT.res.get(sym); if(a&&SPOT_CORE.indexOf(sym)>=0) toast('<b>Spot view changed · '+esc(sym.replace(/USDT$/,''))+'</b> <span class="mut mono">'+esc(a.verdict.label)+'</span>','W',null,{ms:6000}); } if(UI.tab==='spot') renderSpot(); };
 
-</script> 
-  <!-- ORBIT v19 FINAL - SINGULARITY SUPER HUMAN MIND - ALL MERGED -->
-<script>
-(function(){
-window.SINGULARITY_V19 = {
-
-// ===== 1. SUPER HUMAN MIND - SAB SE UPAR, SAB SE SUPER =====
-humanMind: function(ctx){
-  // Trap Check
-  if(ctx.priceUp && !ctx.volumeOk && ctx.cvdDown && ctx.fundingHigh)
-    return {pass:false, action:'NO-TRADE - TRAP HAI, FOMO ME MAT PHANSO'};
-  // Real Move Check
-  if(ctx.sweep && ctx.rejection && ctx.displacement && ctx.volumeOk)
-    return {pass:true, action:'EXECUTE - REAL MOVE, SMART MONEY ANDAR'};
-  // Crowd Psychology
-  if(ctx.retailFear && ctx.whaleBuying)
-    return {pass:true, action:'EXECUTE - RETAIL DARR RAHA, WHALE KHARID RAHA, YAHIN PROFIT HAI'};
-  if(ctx.retailGreed && ctx.whaleSelling)
-    return {pass:false, action:'NO-TRADE - RETAIL LALACH ME, WHALE BECH RAHA'};
-  // Late Chase / Exhaustion
-  if(ctx.isLateChase || ctx.isExhaustion)
-    return {pass:false, action:'ROKO - LATE CHASE HAI'};
-  // Choppy
-  if(ctx.isChoppy) return {pass:false, action:'NO-TRADE - CHOPPY'};
-  // Profit Wala Sawal
-  if(!ctx.wouldRiskOwnMoney)
-    return {pass:false, action:'NO-TRADE - MAIN KHUD PAISA NAHI LAGATA'};
-  // Conviction
-  if(ctx.confluence>=85) return {pass:true, action:'A+ - FULL RISK', risk:'Full'};
-  if(ctx.confluence>=75) return {pass:true, action:'MEDIUM - HALF RISK', risk:'Half'};
-  return {pass:false, action:'WAIT'};
-},
-
-// ===== 2. FUNDING INTELLIGENCE =====
-funding: function(funding, z){
-  if(funding>0.05 && z>2) return {edge:'SHORT ko Extra Edge', blockLong:true, warn:'Longs Crowded - Long Squeeze'};
-  if(funding<-0.05 && z<-2) return {edge:'LONG ko Extra Edge', blockShort:true, warn:'Shorts Crowded - Short Squeeze'};
-  return {edge:'Neutral', blockLong:false, blockShort:false};
-},
-
-// ===== 3. OI + WHALE + LIQUIDITY =====
-oiWhaleLiq: function(ctx){
-  if(ctx.oiSpike) return {warn:'OI Spike - Bara Move Aane Wala'};
-  if(ctx.whaleOpposite) return {pass:false, warn:'Whale Ulta Ja Raha'};
-  if(!ctx.liqOk) return {pass:false, warn:'Liquidity Wall Samne Hai'};
-  return {pass:true};
-},
-
-// ===== 4. MACRO + INTEREST RATE =====
-macro: function(rate){
-  if(rate==='easing') return {mode:'Risk-On - Tailwind', risk:'Full on A+'};
-  if(rate==='tightening') return {mode:'Tight - Fakeout Risk', risk:'Sirf High-Confluence'};
-  return {mode:'Selective - Sirf Clean Structure', risk:'Reduced'};
-},
-
-// ===== 5. EMA FILTER - 50 + 99 + 200 - 4H + DAILY =====
-emaFilter: function(e50_4h,e99_4h,e200_4h,e50_1d,e99_1d,e200_1d){
-  var long4 = e50_4h>e99_4h && e99_4h>e200_4h;
-  var long1 = e50_1d>e99_1d && e99_1d>e200_1d;
-  var short4 = e50_4h<e99_4h && e99_4h<e200_4h;
-  var short1 = e50_1d<e99_1d && e99_1d<e200_1d;
-  if(long4 && long1) return {bias:'LONG ONLY - Zabardast Long'};
-  if(short4 && short1) return {bias:'SHORT ONLY - Zabardast Short'};
-  return {bias:'SCALP ONLY - Mixed'};
-},
-
-// ===== 6. CVD + VOLUME DELTA - TRAP PAKARNE KE LIYE =====
-cvdCheck: function(priceUp, cvdDown){
-  if(priceUp && cvdDown) return {pass:false, warn:'CVD Divergence - Jhoota Move'};
-  return {pass:true};
-},
-
-// ===== 7. EARLY CAPTURE =====
-earlyCapture: function(sweep, displacement){
-  if(sweep && displacement) return {alert:'EARLY CAPTURE - Move Shuru Ho Raha'};
-  return {alert:'Wait'};
-},
-
-// ===== 8. CONFLUENCE - EMA KO 20 KAR DIYA =====
-confluence: function(s){
-  var sc=0;
-  if(s.htfOk) sc+=30;
-  if(s.volOk) sc+=25;
-  if(s.cvdOk) sc+=20;
-  if(s.emaOk) sc+=20;
-  if(s.fundingOk) sc+=10;
-  return {score:sc, show: sc>=75, isAPlus: sc>=85};
-},
-
-// ===== 9. ANTI-OVERTRADING =====
-antiOvertrade: function(count){
-  if(count>=3) return {block:true, reason:'Ek hi Direction me Bar-Bar Signal - Filter'};
-  return {block:false};
-}
-
-};
-console.log('ORBIT v19 FINAL LOADED - Singularity SUPER Human Mind ACTIVE - 1000 Men Engine');
-})();
 </script>
 </body>
 </html>
