@@ -9734,7 +9734,8 @@ function renderSignals(){
   if(!RUN.on) top+='<div class="warn bad"><b>Scanner is switched off.</b> Markets are still measured and open signals are still tracked, but no new signals or early alerts are issued until you press the scanner button.</div>';
   if(pfo.breaker) top+='<div class="warn bad"><b>Drawdown breaker (advisory).</b> The live paper account is '+pfo.dd.toFixed(1)+'% below its peak (limit '+SET.ddBreaker+'%). Nothing is blocked automatically — consider pausing and reviewing the Performance tab.</div>';
   if(pfo.n) top+='<div class="warn info pf-line" title="Advisory only — nothing is blocked. Crypto coins are strongly correlated, so positions that lean the same way behave like one larger position. Details: Performance tab."><b>Portfolio</b> · '+pfo.n+' open · '+pfo.longs+' long / '+pfo.shorts+' short · '+pfo.heat.toFixed(1)+'% at risk'+(pfo.heatHigh?' <b class="amb">(above your '+SET.maxHeat+'% limit)</b>':'')+(pfo.same>=3?' · <b class="amb">'+pfo.same+' lean the same way</b>':'')+'</div>';
-  if(!all.length) top+='<div class="warn info"><b>No confirmed setup right now.</b> The engine is watching '+MKT.n+' markets; '+w+' are in an early/pre-move stage but none has passed every confirmation gate ('+P.name+' preset: evidence ≥ '+P.minScore+', ≥ '+P.minFams+' independent families, no manipulation flags, logical stop, R:R ≥ '+P.minRR+', higher timeframes not in conflict). Waiting is a valid position.</div>';
+  /* v54 — the Intelligence Overview tiles above (SCANNING / JUDGMENT / OBSERVED→CONFIRMED) already show the market count, preset and funnel numbers; this line keeps only the headline and the reassurance, not every gate threshold restated (Settings has the full list) */
+  if(!all.length) top+='<div class="warn info"><b>No confirmed setup right now.</b> '+w+' of '+MKT.n+' markets forming, none through every gate yet ('+P.name+' preset). Waiting is a valid position.</div>';
   try{ const gd=typeof guardNow==='function'?guardNow():null; if(gd&&gd.level>=1) top+='<div class="warn '+(gd.level>=2?'bad':'amb')+'"><b>Accuracy guard — '+(gd.level>=2?'paused':'tight')+'.</b> '+esc(gd.txt)+'. Held-back setups are still followed in the Performance audit, so you can see whether the guard paid.</div>'; }catch(e){}
   try{ if(typeof edgeLine==='function') top+=edgeLine(); }catch(e){}
   try{ if(typeof learnLine==='function') top+=learnLine(); }catch(e){}
@@ -10538,6 +10539,22 @@ function runSelfTest(){
     const oldHistGone=!/class="mut">No closed signals yet/.test(src);
     return {ok:feedUsesEmpty&&histUsesEmpty&&watchStillEmpty&&oldFeedGone&&oldHistGone,detail:[feedUsesEmpty,histUsesEmpty,watchStillEmpty,oldFeedGone,oldHistGone].join(' / ')};
   });
+  T('No-confirmed-setup line (2026-12-20 addition) keeps the market/forming counts and preset name but no longer restates every gate threshold the JUDGMENT tile and Settings already cover, and the reassuring sentence survives',()=>{
+    const src=renderSignals.toString();
+    const short=/none through every gate yet \('\+P\.name\+' preset\)/.test(src);
+    const keepsReassurance=/Waiting is a valid position/.test(src);
+    const oldVerboseGone=!/independent families, no manipulation flags, logical stop/.test(src);
+    const keepsCounts=/<b>No confirmed setup right now\.<\/b> '\+w\+' of '\+MKT\.n\+' markets forming/.test(src);
+    return {ok:short&&keepsReassurance&&oldVerboseGone&&keepsCounts,detail:'short='+short+' reassurance='+keepsReassurance+' oldGone='+oldVerboseGone+' counts='+keepsCounts};
+  });
+  T('Self-learning not-started line (2026-12-20 addition) drops the restated explanation the SELF-LEARNING tile already shows, but keeps the Learn-now button, its click handler id, and the one variable detail (progress or failure reason)',()=>{
+    const src=learnLine.toString();
+    const shortHeadline=/<b>Self-learning<\/b> not started yet/.test(src);
+    const buttonKept=/id="llLearn"/.test(src) && /class="btn"/.test(src);
+    const progressKept=/loading markets \('\+nm\+'\/30\)/.test(src);
+    const oldVerboseGone=!/studies real history by itself \(a few minutes\)/.test(src) && !/it starts by itself within a minute/.test(src);
+    return {ok:shortHeadline&&buttonKept&&progressKept&&oldVerboseGone,detail:'headline='+shortHeadline+' button='+buttonKept+' progress='+progressKept+' oldGone='+oldVerboseGone};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -11242,7 +11259,8 @@ function learnLine(){
     const sts=[P,M,Sc].filter(Boolean).map(x=>x.state);
     if(!busy&&sts.length&&sts.every(x=>x==='none')){                                   /* nothing has been learned on this device yet: say why and what happens next */
       const nm=[...MK.syms.values()].filter(r=>r.hist&&r.hydrated).length, fail=/failed/.test(PLAYC.msg||'');
-      return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: not learned yet — '+(fail?esc(PLAYC.msg)+' · it tries again within 20 minutes — or:':nm<30?'waiting for markets to load ('+nm+'/30), then it studies real history by itself (a few minutes)':'it starts by itself within a minute (a few minutes of work)')+' <button class="btn" id="llLearn">Learn now</button></div>';
+      /* v54 — the Intelligence Overview SELF-LEARNING tile already shows the 0/3-active headline; this line only adds the one variable detail (why, or load progress) plus the action button, not the full restated explanation */
+      return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b> not started yet'+(fail?' — '+esc(PLAYC.msg)+', retries in 20 min':nm<30?' — loading markets ('+nm+'/30)':'')+'. <button class="btn" id="llLearn">Learn now</button></div>';
     }
     const iss=(P?P.issued:0)+(M?M.issued:0)+(Sc?Sc.issued:0), act=(P&&P.state==='active')||(M&&M.state==='active')||(Sc&&Sc.state==='active');
     return '<div class="warn info" title="Details: Lab and Performance tabs"><b>Self-learning</b>: '+parts.join(' · ')+(busy?' · studying history… <span id="llTxt" class="mut">'+esc(PLAYC.msg||PBUI.prog||'')+'</span>':act?' · '+iss+' issued':' · no measured signals yet')+'</div>';
@@ -11437,7 +11455,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v53 · 2026-12-20';
+const APP_BUILD='v54 · 2026-12-20';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
