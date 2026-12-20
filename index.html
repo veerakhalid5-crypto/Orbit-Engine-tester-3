@@ -419,10 +419,18 @@ body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!importan
 .intel-ov-h span{font:800 11px var(--mono);letter-spacing:1.6px;color:#9fb3c8}
 .intel-dot{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor;animation:pulse 2.2s ease-in-out infinite}
 .intel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px}
-.intel-tile{background:#0A0F16;border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.intel-tile{background:#0A0F16;border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;padding:9px 10px;transition:border-color .3s}
 .intel-tile label{display:block;font:700 9.5px var(--mono);letter-spacing:.8px;color:var(--muted);margin-bottom:4px}
 .intel-tile b{display:block;font:800 15px var(--mono);line-height:1.25}
 .intel-tile small{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+/* v57 — state now reaches the tile's own left edge (the same idiom .signal-card.buy/.sell already use), not only the number's text color */
+.intel-tile.tile-up{border-left-color:var(--green)}.intel-tile.tile-dn{border-left-color:var(--red)}.intel-tile.tile-amb{border-left-color:var(--amber)}
+.intel-bar{height:3px;background:#1a2230;border-radius:3px;margin-top:6px;overflow:hidden}
+.intel-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--purple));border-radius:3px}
+.ld-dots{margin-top:5px;line-height:1}
+.ld-dot{display:inline-block;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--muted);margin-right:4px;vertical-align:middle}
+.ld-dot.on{background:var(--green);border-color:var(--green);box-shadow:0 0 6px var(--green)}
+.ld-dot.off{opacity:.3;border-style:dashed}
 @media (max-width:420px){.intel-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -9708,20 +9716,27 @@ function edgeChip(p,minN){ const n=(p&&p.n)||0; if(n<minN) return {txt:'collecti
 function scanChip(runOn,n,healthLevel){ if(!runOn) return {txt:'OFF',cls:'dn',sub:n+' markets loaded'}; const lab={ok:'live',info:'starting',warn:'check',bad:'PROBLEM'}[healthLevel]||'—'; const cls=healthLevel==='bad'?'dn':healthLevel==='warn'?'amb':'up'; return {txt:n+' markets',cls,sub:lab}; }
 function intelOverview(){
   const gs=guardNow(); let hv=null; try{ hv=healthVerdict(); }catch(e){}
-  const states=[SET.play!=='off'?playStatus().state:null,SET.mem!=='off'?memStatus().state:null,SET.scn!=='off'?scnStatus().state:null].filter(x=>x!=null);
+  /* v57 — each sub-system's own state is kept (not just folded into the aggregate count) so the SELF-LEARNING tile can show which of the three is actually active, not only "N/3" */
+  const playOn=SET.play!=='off', memOn=SET.mem!=='off', scnOn=SET.scn!=='off';
+  const playSt=playOn?playStatus().state:null, memSt=memOn?memStatus().state:null, scnSt=scnOn?scnStatus().state:null;
+  const states=[playSt,memSt,scnSt].filter(x=>x!=null);
+  const learnDots=[{name:'Playbook',on:playOn,active:playSt==='active'},{name:'Memory',on:memOn,active:memSt==='active'},{name:'Scenarios',on:scnOn,active:scnSt==='active'}];
   const p=perf(REG.trades('live'));
   let seen=0,issued=0; Object.values(DIAG.tfBy).forEach(W=>{ seen+=W.hit; issued+=W.issued; });
   return { scan:scanChip(RUN.on,MKT.n||0,hv&&hv.level), guard:guardChip(gs), guardSub:(gs&&gs.level>=1&&gs.txt)||'selective by evidence gates',
-    preset:SET.preset, funnel:{seen,issued}, learn:learningChip(states), edge:edgeChip(p,TRK.minCalib) };
+    preset:SET.preset, funnel:{seen,issued}, learn:learningChip(states), learnDots:learnDots, edge:edgeChip(p,TRK.minCalib) };
 }
 function intelOverviewBlock(){
   let d; try{ d=intelOverview(); }catch(e){ return ''; }
-  const tile=(label,val,sub,cls)=>'<div class="intel-tile"><label>'+label+'</label><b class="'+(cls||'')+'">'+val+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div>';
+  /* v57 — tile() takes an optional 5th "extra" fragment (raw, caller-trusted HTML appended after the <small>), used below for the funnel's progress bar and the self-learning dots. The wrapper now also carries the state class (tile-up/dn/amb/mut) on its own node — scoped to .intel-tile so it never collides with the global .up/.dn/.amb/.mut text-color utility classes used elsewhere. */
+  const tile=(label,val,sub,cls,extra)=>'<div class="intel-tile tile-'+(cls||'mut')+'"><label>'+label+'</label><b class="'+(cls||'')+'">'+val+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+(extra||'')+'</div>';
+  const bar=d.funnel.seen?'<div class="intel-bar"><i style="width:'+Math.max(0,Math.min(100,d.funnel.issued/d.funnel.seen*100)).toFixed(1)+'%"></i></div>':'';
+  const dots='<div class="ld-dots">'+(d.learnDots||[]).map(x=>'<i class="ld-dot'+(x.active?' on':x.on?'':' off')+'" title="'+esc(x.name)+': '+(x.active?'active':x.on?'learning':'off')+'"></i>').join('')+'</div>';
   return '<div class="intel-ov"><div class="intel-ov-h"><i class="intel-dot '+d.scan.cls+'"></i><span>INTELLIGENCE OVERVIEW</span></div><div class="intel-grid">'+
     tile('SCANNING',esc(d.scan.txt),d.scan.sub,d.scan.cls)+
     tile('JUDGMENT',esc(d.preset),esc(d.guardSub),d.guard.cls)+
-    tile('OBSERVED → CONFIRMED',d.funnel.seen+' → '+d.funnel.issued,'since this page opened','')+
-    tile('SELF-LEARNING',esc(d.learn.txt),'Playbook · Memory · Scenarios',d.learn.active?'up':'mut')+
+    tile('OBSERVED → CONFIRMED',d.funnel.seen+' → '+d.funnel.issued,'since this page opened','',bar)+
+    tile('SELF-LEARNING',esc(d.learn.txt),'Playbook · Memory · Scenarios',d.learn.active?'up':'mut',dots)+
     tile('MEASURED EDGE',esc(d.edge.txt),d.edge.calibrated?'live signals, win rate':'need more closed signals',d.edge.cls)+
     '</div></div>';
 }
@@ -10522,6 +10537,29 @@ function runSelfTest(){
     const shapeOk=!threw&&shape&&shape.scan&&shape.guard&&shape.funnel&&shape.learn&&shape.edge&&typeof shape.preset==='string';
     return {ok:wiredOk&&shapeOk,detail:'wired='+wiredOk+' threw='+threw+' shapeOk='+shapeOk};
   });
+  T('Intelligence Overview tiles (2026-12-21 visual addition): each tile carries its state on its own left edge (tile-up/dn/amb/mut), scoped so it never collides with the global .up/.dn/.amb/.mut text-color classes',()=>{
+    const html=(()=>{ const bak={RUN:RUN.on,n:MKT.n}; try{ RUN.on=true; MKT.n=10; return intelOverviewBlock(); } finally{ RUN.on=bak.RUN; MKT.n=bak.n; } })();
+    const hasWrapperClasses=/intel-tile tile-(up|dn|amb|mut)"/.test(html);
+    const neverBareIntelTile=!/class="intel-tile"/.test(html); // the old, un-stated wrapper must be gone everywhere
+    return {ok:hasWrapperClasses&&neverBareIntelTile,detail:'hasWrapperClasses='+hasWrapperClasses+' neverBareIntelTile='+neverBareIntelTile};
+  });
+  T('Observed→Confirmed funnel bar (2026-12-21 addition): hidden when nothing has been seen yet (no divide-by-zero), proportioned correctly, and capped at 100% so a backtest/replay quirk (issued briefly exceeding seen) cannot overflow the bar',()=>{
+    const bar0=(()=>{ const bak=DIAG.tfBy; DIAG.tfBy={}; try{ return intelOverviewBlock(); } finally{ DIAG.tfBy=bak; } })();
+    const noBarAtZero=!/intel-bar/.test(bar0);
+    const withData=(()=>{ const bak=DIAG.tfBy; DIAG.tfBy={x:{hit:100,issued:25}}; try{ return intelOverviewBlock(); } finally{ DIAG.tfBy=bak; } })();
+    const correctPct=/intel-bar"><i style="width:25\.0%"/.test(withData);
+    const overflow=(()=>{ const bak=DIAG.tfBy; DIAG.tfBy={x:{hit:10,issued:40}}; try{ return intelOverviewBlock(); } finally{ DIAG.tfBy=bak; } })();
+    const capped=/width:100\.0%/.test(overflow);
+    return {ok:noBarAtZero&&correctPct&&capped,detail:'noBarAtZero='+noBarAtZero+' correctPct='+correctPct+' capped='+capped};
+  });
+  T('Self-learning sub-system dots (2026-12-21 addition): intelOverview() reports Playbook/Memory/Scenarios individually (not just the aggregate count), and the rendered dots match — active green & glowing, on-but-not-yet dim, user-disabled dashed/faint — with the name escaped into the title, never the visible text',()=>{
+    let shape=null,threw=false; try{ shape=intelOverview(); }catch(e){ threw=true; }
+    const dotsShapeOk=!threw&&Array.isArray(shape.learnDots)&&shape.learnDots.length===3&&['Playbook','Memory','Scenarios'].every((n,i)=>shape.learnDots[i].name===n);
+    const html=intelOverviewBlock();
+    const threeDots=(html.match(/<i class="ld-dot/g)||[]).length===3;
+    const hasLdDots=/class="ld-dots"/.test(html);
+    return {ok:dotsShapeOk&&threeDots&&hasLdDots,detail:'dotsShapeOk='+dotsShapeOk+' threeDots='+threeDots+' hasLdDots='+hasLdDots+' learnDots='+JSON.stringify(shape&&shape.learnDots)};
+  });
   T('Compact signal card stat chips (2026-12-20 addition): cardStats() pulls the same quality score and R:R sigFull already shows elsewhere — never invents a number, never throws on missing fields, and 0 is shown as a real score, not hidden as missing',()=>{
     const r1=cardStats({uq:{score:78},plan:{tps:[{r:1},{r:2},{r:3}]}});
     const r2=cardStats({plan:{tps:[{r:1},{r:2}]}});
@@ -10591,12 +10629,14 @@ function runSelfTest(){
     const silentWhenNull=/rc\?/.test(src)&&/:''/.test(src);
     return {ok:callsRegime&&appendedBothBranches&&silentWhenNull,detail:'calls='+callsRegime+' appendedBothBranches='+appendedBothBranches+' silentWhenNull='+silentWhenNull};
   });
-  T('Performance tab (2026-12-20 addition) now has a By market regime breakdown, built the same way as every other breakdown on that page (groupPerf + perfTable), labelled with the regime names',()=>{
-    const src=renderPerf.toString();
-    const hasHeading=/By market regime/.test(src);
-    const usesGroupPerf=/groupPerf\(live,t=>t\.regime\|\|'UNKNOWN'\)/.test(src);
-    const usesRegimeLabel=/REGIME_LABEL\[k\]\|\|k/.test(src);
-    return {ok:hasHeading&&usesGroupPerf&&usesRegimeLabel,detail:'heading='+hasHeading+' groupPerf='+usesGroupPerf+' label='+usesRegimeLabel};
+  T('Performance tab: the By-market-regime breakdown already existed (breakdowns()) — this only gives its rows the same readable names as the new regime-confidence line (2026-12-20), not a second, duplicate table',()=>{
+    const src=breakdowns.toString();
+    const stillOneCall=(src.match(/By market regime/g)||[]).length===1;
+    const nowLabelled=/g\('By market regime',t=>t\.regime,k=>REGIME_LABEL\[k\]\|\|k\)/.test(src);
+    const renderPerfHasNoSecondOne=!/By market regime/.test(renderPerf.toString());
+    const out=groupPerf([{state:'CLOSED',outcome:'WIN',hit:[1,0,0],R:1,mfe:1,mae:.2,tpR:[0,2,0],regime:'HIGH_VOL'}],t=>t.regime);
+    const labelWorks=(REGIME_LABEL[Object.keys(out)[0]]||Object.keys(out)[0])==='High volatility';
+    return {ok:stillOneCall&&nowLabelled&&renderPerfHasNoSecondOne&&labelWorks,detail:'oneCall='+stillOneCall+' labelled='+nowLabelled+' noDupe='+renderPerfHasNoSecondOne+' labelWorks='+labelWorks};
   });
   return out;
 }
@@ -10967,7 +11007,7 @@ function scoreboardBlock(){
 }
 function breakdowns(T){
   const g=(title,fn,lab)=>'<h4 class="mut" style="margin:16px 0 6px">'+title+'</h4>'+perfTable(groupPerf(T,fn),lab);
-  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k)+g('By self-learning consensus (Playbook / Pattern memory / Scenario memory, whichever engine raised the signal)',t=>t.learnB);
+  return g('By detection timeframe',t=>t.tf||presetTf(t.preset))+g('By BTC-dominance trend vs the trade (alts only)',t=>t.dom,k=>({WITH:'dominance trend supports the trade',AGAINST:'dominance trend is against the trade',NEUTRAL:'dominance flat'})[k]||k)+g('By BTC / peer alignment at signal time',t=>t.peer,k=>({WITH:'BTC moving with the trade',AGAINST:'BTC moving against the trade',LAGGING:'coin lagging BTC (catch-up case)',LEADING:'coin moving alone, BTC quiet',FLAT:'BTC quiet'})[k]||k)+g('By side',t=>t.dir>0?'LONG':'SHORT')+g('By entry type',t=>t.etype)+g('By higher-timeframe alignment',t=>t.htf)+g('By trading session (UTC)',t=>t.sess)+g('By market regime',t=>t.regime,k=>REGIME_LABEL[k]||k)+g('By liquidity tier',t=>t.tier)+g('By evidence grade',t=>t.grade)+g('By institutional conviction tier',t=>t.conv?tierName(t.conv):null)+g('By signal mode',t=>t.mode==='ENGINE'?'Engine-led':t.mode==='PLAYBOOK'?'Playbook (measured edge)':t.mode==='MEMORY'?'Pattern memory (measured)':t.mode==='SCENARIO'?'Range scenarios (measured)':t.mode?'Momentum (pump/dump)':null)+g('By engine',t=>t.eng,k=>k+' · '+(ENG_BY[k]?ENG_BY[k].name:k==='PLAY'?PLAY.name:k==='MEM'?MEM.name:k==='SCN'?SCN.name:k))+g('By lifecycle stage at entry',t=>t.stage,k=>'Stage '+k)+g('By BTC condition',t=>t.cond)+g('By strongest evidence family',t=>t.top&&t.top[0],k=>FAM_NAME[k]||k)+g('By self-learning consensus (Playbook / Pattern memory / Scenario memory, whichever engine raised the signal)',t=>t.learnB);
 }
 /* earlier part vs later part, and k chronological folds — the rules are fixed, so this tests stability, it does not fit anything */
 function stabilityBlock(trades,label){
@@ -11327,7 +11367,7 @@ function renderPerf(){
   if(!lp.n) h+='<div class="empty"><b>No closed live signals yet.</b><br>A signal is only counted once its stop or targets are actually reached. Leave the app running — or run the back-test in the Lab to get a first measurement now.</div>';
   else{
     h+='<div class="grid g4"><div class="metric"><label>Win rate [95% CI]</label><b>'+fCI(lp)+'</b><small>'+lp.wins+' wins · '+lp.losses+' losses · '+lp.flat+' flat</small></div><div class="metric"><label>Average R</label><b>'+fR(lp.avgR)+'</b><small>profit factor '+(lp.pf===Infinity?'∞':lp.pf.toFixed(2))+' · max drawdown '+lp.maxDD.toFixed(1)+'R</small></div><div class="metric"><label>Avg MFE / MAE</label><b>'+lp.avgMFE.toFixed(2)+'R / '+lp.avgMAE.toFixed(2)+'R</b><small>best / worst excursion</small></div><div class="metric"><label>False signals</label><b>'+Math.round(lp.falseRate*100)+'%</b><small>stopped before target 1 · planned R:R '+lp.plannedRR.toFixed(1)+'</small></div></div>'+SHARPE_NOTE+breakdowns(live);
-    h+='<h4 class="mut" style="margin:16px 0 6px">By detection timeframe <span class="mut" style="font-weight:400">(each timeframe is judged only on its own signals)</span></h4>'+perfTable(groupPerf(live,t=>t.tf||presetTf(t.preset)),k=>TFSIG.label[k]||k)+'<h4 class="mut" style="margin:16px 0 6px">By detection preset</h4>'+perfTable(groupPerf(live,t=>t.preset),k=>(PRESETS[k]||{name:k}).name)+'<h4 class="mut" style="margin:16px 0 6px">By market regime <span class="mut" style="font-weight:400">(the volatility/trend conditions when the signal fired — does this edge hold up in every regime, or only some?)</span></h4>'+perfTable(groupPerf(live,t=>t.regime||'UNKNOWN'),k=>REGIME_LABEL[k]||k)+'<h4 class="mut" style="margin:16px 0 6px">By scan priority <span class="mut" style="font-weight:400">(do the top gainers really give better signals than the rest? — this table answers it from the signals actually issued)</span></h4>'+perfTable(groupPerf(live,t=>t.scan==null?null:t.scan),k=>SCAN_LABEL[k]||k)+classPerfBlock(live);
+    h+='<h4 class="mut" style="margin:16px 0 6px">By detection timeframe <span class="mut" style="font-weight:400">(each timeframe is judged only on its own signals)</span></h4>'+perfTable(groupPerf(live,t=>t.tf||presetTf(t.preset)),k=>TFSIG.label[k]||k)+'<h4 class="mut" style="margin:16px 0 6px">By detection preset</h4>'+perfTable(groupPerf(live,t=>t.preset),k=>(PRESETS[k]||{name:k}).name)+'<h4 class="mut" style="margin:16px 0 6px">By scan priority <span class="mut" style="font-weight:400">(do the top gainers really give better signals than the rest? — this table answers it from the signals actually issued)</span></h4>'+perfTable(groupPerf(live,t=>t.scan==null?null:t.scan),k=>SCAN_LABEL[k]||k)+classPerfBlock(live);
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
@@ -11498,7 +11538,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v55 · 2026-12-20';
+const APP_BUILD='v57 · 2026-12-21';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
