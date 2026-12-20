@@ -9749,8 +9749,11 @@ function renderSignals(){
   /* feed */
   const items=feedItems(40), bad=!fa.ok;
   $('feedSub').textContent=fa.n+' signals recorded · '+fa.active+' active · '+fa.supp+' suppressed';
-  setHTML('feedBox','<div class="'+(bad?'warn bad':'note')+'" style="margin-bottom:8px">Feed audit: '+(bad?'<b>⚠ inconsistency</b> — '+[fa.dups.length&&fa.dups.length+' duplicate id(s)',fa.noEvent.length&&fa.noEvent.length+' signal(s) without creation event',fa.noClose.length&&fa.noClose.length+' closed without closing event',fa.dupAct.length&&fa.dupAct.length+' duplicate active signal(s)',fa.conflicts.length&&fa.conflicts.length+' coin(s) with opposite active signals',fa.uiBad&&'cards on screen ≠ signals expected'].filter(Boolean).join(', '):'<b class="up">✔ consistent</b> — unique ids, every signal has its creation and (if closed) closing event, no duplicate or conflicting active signals, cards on screen = filtered active signals')+'</div>'+
-    (items.length?'<div class="tw"><table class="t"><tr><th>Time</th><th>Coin</th><th>Side</th><th>Event</th></tr>'+items.map(e=>'<tr><td class="mut">'+dhm(e.t)+'</td><td>'+esc((e.sym||'').replace(/USDT$/,''))+(e.test?' <span class="badge test">TEST</span>':'')+'</td><td class="'+(e.dir>0?'up':'dn')+'">'+(e.dir>0?'LONG':'SHORT')+'</td><td class="'+(e.k==='suppressed'?'amb':e.k==='closed'?'':'')+'">'+esc(e.txt)+'</td></tr>').join('')+'</table></div>':'<div class="note">No signal events yet. Every signal that is issued, filled, reaches a target, moves its stop, is reassessed, closes — or is held back by a gate — appears here once.</div>'));
+  /* v53 — same as healthStrip()'s own rule: quiet when healthy, the long explanation only earns its space when something is actually wrong. The full inconsistency
+     detail (fa.dups/noEvent/… — nothing here changes) still prints in full the moment bad is true; only the always-true "consistent" sentence is shortened,
+     and the detail is kept as a tooltip rather than deleted. */
+  setHTML('feedBox','<div class="'+(bad?'warn bad':'note')+'" style="margin-bottom:8px" '+(bad?'':'title="unique ids, every signal has its creation and (if closed) closing event, no duplicate or conflicting active signals, cards on screen = filtered active signals"')+'>Feed audit: '+(bad?'<b>⚠ inconsistency</b> — '+[fa.dups.length&&fa.dups.length+' duplicate id(s)',fa.noEvent.length&&fa.noEvent.length+' signal(s) without creation event',fa.noClose.length&&fa.noClose.length+' closed without closing event',fa.dupAct.length&&fa.dupAct.length+' duplicate active signal(s)',fa.conflicts.length&&fa.conflicts.length+' coin(s) with opposite active signals',fa.uiBad&&'cards on screen ≠ signals expected'].filter(Boolean).join(', '):'<b class="up">✔ consistent</b>')+'</div>'+
+    (items.length?'<div class="tw"><table class="t"><tr><th>Time</th><th>Coin</th><th>Side</th><th>Event</th></tr>'+items.map(e=>'<tr><td class="mut">'+dhm(e.t)+'</td><td>'+esc((e.sym||'').replace(/USDT$/,''))+(e.test?' <span class="badge test">TEST</span>':'')+'</td><td class="'+(e.dir>0?'up':'dn')+'">'+(e.dir>0?'LONG':'SHORT')+'</td><td class="'+(e.k==='suppressed'?'amb':e.k==='closed'?'':'')+'">'+esc(e.txt)+'</td></tr>').join('')+'</table></div>':'<div class="empty"><b>No signal events yet.</b><br>Every signal that is issued, filled, reaches a target, moves its stop, is reassessed, closes — or is held back by a gate — appears here once.</div>'));
   /* early-watch alerts */
   const al=REG.alerts.slice().reverse().slice(0,30);
   let wh='<div class="row hd"><span>COIN</span><span>ALERT</span><span>EVIDENCE</span><span>SINCE</span><span class="hide-m">MOVE</span><span class="hide-m">BEST</span><span class="hide-m">RESULT</span></div>';
@@ -9761,7 +9764,7 @@ function renderSignals(){
   /* history */
   const cl=REG.sigs.filter(s=>s.trade.state==='CLOSED'&&s.trade.outcome!=='MISSED').sort((a,b)=>(b.trade.tClose||0)-(a.trade.tClose||0)).slice(0,60);
   $('histSub').textContent=cl.length+' closed (this browser)';
-  setHTML('histTable','<tr><th>Time</th><th>Coin</th><th>Side</th><th>Entry type</th><th>HTF</th><th>Grade</th><th>Evidence</th><th>R</th><th>Result</th><th>MFE</th><th>MAE</th><th>Exit</th></tr>'+(cl.length?cl.map(s=>{ const t=s.trade; return '<tr><td>'+dhm(s.t)+'</td><td>'+esc(symName(MK.syms.get(s.sym)||{base:s.sym}))+(s.src==='test'?' <span class="badge test">TEST</span>':'')+'</td><td class="'+(s.dir>0?'up':'dn')+'">'+(s.dir>0?'LONG':'SHORT')+'</td><td>'+esc(s.etype||'')+'</td><td>'+esc(s.htfTag||'')+'</td><td>'+esc(s.grade||'')+'</td><td>'+Math.round(s.score)+'</td><td class="'+(t.R>=0?'up':'dn')+'">'+(t.R>=0?'+':'')+t.R.toFixed(2)+'</td><td>'+t.outcome+'</td><td>'+t.mfe.toFixed(2)+'R</td><td>'+t.mae.toFixed(2)+'R</td><td class="mut">'+esc(t.exitWhy||'')+'</td></tr>'; }).join(''):'<tr><td colspan="12" class="mut">No closed signals yet. Outcomes appear here after the stop or targets are reached — nothing is shown as a win until it actually is.</td></tr>'));
+  setHTML('histTable','<tr><th>Time</th><th>Coin</th><th>Side</th><th>Entry type</th><th>HTF</th><th>Grade</th><th>Evidence</th><th>R</th><th>Result</th><th>MFE</th><th>MAE</th><th>Exit</th></tr>'+(cl.length?cl.map(s=>{ const t=s.trade; return '<tr><td>'+dhm(s.t)+'</td><td>'+esc(symName(MK.syms.get(s.sym)||{base:s.sym}))+(s.src==='test'?' <span class="badge test">TEST</span>':'')+'</td><td class="'+(s.dir>0?'up':'dn')+'">'+(s.dir>0?'LONG':'SHORT')+'</td><td>'+esc(s.etype||'')+'</td><td>'+esc(s.htfTag||'')+'</td><td>'+esc(s.grade||'')+'</td><td>'+Math.round(s.score)+'</td><td class="'+(t.R>=0?'up':'dn')+'">'+(t.R>=0?'+':'')+t.R.toFixed(2)+'</td><td>'+t.outcome+'</td><td>'+t.mfe.toFixed(2)+'R</td><td>'+t.mae.toFixed(2)+'R</td><td class="mut">'+esc(t.exitWhy||'')+'</td></tr>'; }).join(''):'<tr><td colspan="12"><div class="empty"><b>No closed signals yet.</b><br>Outcomes appear here after the stop or targets are reached — nothing is shown as a win until it actually is.</div></td></tr>'));
 }
 function confText(sig){
   if(sig.src==='test') return '<span class="mut">n/a — test signal</span>';
@@ -10518,6 +10521,22 @@ function runSelfTest(){
     const noOldModelDiv=!/class="cc-model"/.test(src);
     const againstStillThere=/Case against/.test(src);
     return {ok:usesNewLayout&&noOldModelDiv&&againstStillThere,detail:'newLayout='+usesNewLayout+' oldModelDivGone='+noOldModelDiv+' against='+againstStillThere};
+  });
+  T('Feed-audit line follows the same quiet-when-healthy rule as healthStrip() (2026-12-20 addition): the long sentence only shows when something is actually inconsistent — the healthy case is a short tick mark with full detail moved to a tooltip, never deleted',()=>{
+    const src=renderSignals.toString();
+    const quietOk=/<b class="up">✔ consistent<\/b>/.test(src);
+    const tooltipKept=/title="unique ids, every signal has its creation/.test(src);
+    const fullDetailStillThereWhenBad=/duplicate id\(s\)/.test(src)&&/without creation event/.test(src)&&/cards on screen ≠ signals expected/.test(src);
+    return {ok:quietOk&&tooltipKept&&fullDetailStillThereWhenBad,detail:'quiet='+quietOk+' tooltip='+tooltipKept+' fullDetailOnBad='+fullDetailStillThereWhenBad};
+  });
+  T('Signal Feed and Signal History empty-states now use the same centered .empty pattern already used everywhere else in the app (2026-12-20 addition), replacing the plain note/mut text that made this area look inconsistent; Early Watch Alerts already used it and stays untouched',()=>{
+    const src=renderSignals.toString();
+    const feedUsesEmpty=/class="empty"><b>No signal events yet\.<\/b>/.test(src);
+    const histUsesEmpty=/class="empty"><b>No closed signals yet\.<\/b>/.test(src);
+    const watchStillEmpty=/class="empty">No stage alerts recorded yet in this browser\.<\/div>/.test(src);
+    const oldFeedGone=!/class="note">No signal events yet/.test(src);
+    const oldHistGone=!/class="mut">No closed signals yet/.test(src);
+    return {ok:feedUsesEmpty&&histUsesEmpty&&watchStillEmpty&&oldFeedGone&&oldHistGone,detail:[feedUsesEmpty,histUsesEmpty,watchStillEmpty,oldFeedGone,oldHistGone].join(' / ')};
   });
   return out;
 }
@@ -11418,7 +11437,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v52 · 2026-12-20';
+const APP_BUILD='v53 · 2026-12-20';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
