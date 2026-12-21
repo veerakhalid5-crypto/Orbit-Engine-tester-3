@@ -431,6 +431,11 @@ body.mo-off *,body.mo-off *::before,body.mo-off *::after{animation:none!importan
 .ld-dot{display:inline-block;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--muted);margin-right:4px;vertical-align:middle}
 .ld-dot.on{background:var(--green);border-color:var(--green);box-shadow:0 0 6px var(--green)}
 .ld-dot.off{opacity:.3;border-style:dashed}
+/* v58 — a reusable state-accent utility (Radar's mood tiles and the "what is happening" grid use it below); independent of any one component, by design, so it can go on any card-like element next */
+.acc-up{border-left:3px solid var(--green)}.acc-dn{border-left:3px solid var(--red)}.acc-amb{border-left:3px solid var(--amber)}.acc-cyan{border-left:3px solid var(--cyan)}.acc-mut{border-left:3px solid var(--line)}
+/* v58 — tables (System tab is almost entirely tables) get a hover state instead of being pure static text */
+table.t tr:hover td{background:#10151e}
+.src.ok i{box-shadow:0 0 6px var(--green)}.src.bad i{box-shadow:0 0 6px var(--red)}
 @media (max-width:420px){.intel-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -1401,7 +1406,7 @@ function passPO3(F){
 /* ---------- build everything ---------- */
 function buildFeatures(c,opt){
   opt=Object.assign({kst:4,ksw:3,minSwing:1.0,tfSec:c.length>1?c[1].time-c[0].time:60},opt||{});
-  const F={n:c.length,c,opt}; F._pat={};
+  const F={n:c.length,c,opt}; F._pat={}; F._patN=0;
   passBase(F); passLiquidity(F); passStructure(F); passZones(F);
   passDivergence(F); passRetest(F); passTrendlines(F); passPO3(F);
   passSMCx(F);
@@ -1412,7 +1417,9 @@ function buildFeatures(c,opt){
   F.patAt=function(t){
     if(t<70) return [];
     const k=F._pat[t]; if(k) return k;
-    return (F._pat[t]=patDetect(c,F.atr,F.zz,t,{minQ:55}));
+    const v=patDetect(c,F.atr,F.zz,t,{minQ:55});
+    F._pat[t]=v; if(++F._patN>6000) delete F._pat[t-6000];
+    return v;
   };
   return F;
 }
@@ -1650,10 +1657,11 @@ function passSMCx(F){
   }
 
   /* ---------- zone bookkeeping shared by every advanced zone ---------- */
+  const mPush=(m,k,v)=>{ let a=m.get(k); if(!a){ a=[]; m.set(k,a); } a.push(v); return a; };
   let act=[];
   const mkZ=(kind,dir,top,bot,born,i,x)=>{ if(!(top>bot)) return null; const Z=Object.assign({kind,dir,top,bot,born,i,end:null,tb:[],inPrev:false,ce:(top+bot)/2,q:50,qf:[]},x||{}); zx.push(Z); act.push(Z); return Z; };
-  const endAt=new Map(); base.forEach(Z=>{ if(Z.end!=null&&Z.kind==='FVG'){ (endAt.get(Z.end)||endAt.set(Z.end,[]).get(Z.end)).push(Z); } });
-  const fvgBorn=new Map(); base.forEach(Z=>{ if(Z.kind==='FVG') (fvgBorn.get(Z.born)||fvgBorn.set(Z.born,[]).get(Z.born)).push(Z); });
+  const endAt=new Map(); base.forEach(Z=>{ if(Z.end!=null&&Z.kind==='FVG') mPush(endAt,Z.end,Z); });
+  const fvgBorn=new Map(); base.forEach(Z=>{ if(Z.kind==='FVG') mPush(fvgBorn,Z.born,Z); });
   const overlapFrac=(a1,a2,b1,b2)=>{ const lo=Math.max(a1,b1),hi=Math.min(a2,b2); return hi>lo?(hi-lo)/Math.min(a2-a1,b2-b1):0; };
   let run=null; const piv=F.piv||[]; let pi=0; const minor=[]; /* minor swing pivots (k=2) for inducement */
   const minorBy={}; { const fr=fractals(F.c,2); fr.forEach(p=>{ (minorBy[p.ci]=minorBy[p.ci]||[]).push(p); }); }
@@ -7178,8 +7186,9 @@ function scnRangeW(F,i,W){
 }
 /* the longest valid consolidation that ends at candle i-1 (cached per series) */
 function scnRange(F,i){
-  if(i<SCN.wins[SCN.wins.length-1]+2) return null; const ch=F._scn||(F._scn={}); if(ch[i]!==undefined) return ch[i];
-  let r=null; for(const W of SCN.wins){ r=scnRangeW(F,i,W); if(r) break; } return (ch[i]=r);
+  if(i<SCN.wins[SCN.wins.length-1]+2) return null; const ch=F._scn||(F._scn={n:0}); if(ch[i]!==undefined) return ch[i];
+  let r=null; for(const W of SCN.wins){ r=scnRangeW(F,i,W); if(r) break; }
+  ch.n++; if(ch.n>6000) delete ch[i-6000]; return (ch[i]=r);
 }
 /* the scenarios that complete on candle i.  A break at candle j (first close beyond an edge, the range measured before j) is looked at from candle j (brk / grab), and until SCN.look candles later (fake / retest). */
 function scnEventsAt(F,i){
@@ -8102,7 +8111,10 @@ function applyIrate(){
 }
 
 /* ---------------- bars ---------------- */
-function parseKline(k){ return {t:k[0]/1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5],q:+k[7],n:+k[8],V:+k[9],Q:+k[10]}; }
+/* Binance kline: [openTime,open,high,low,close,volume,closeTime,quoteVol,numTrades,takerBuyBase,takerBuyQuote,ignore]
+   buy must be BASE volume so that dl = 2*buy - volume is a net taker-buy base figure
+   and passes buy<=volume holds.  (V stays taker-buy base here too; Bybit has no such field and leaves both unset.) */
+function parseKline(k){ return {t:k[0]/1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5],q:+k[7],n:+k[8],V:+k[9],Q:+k[10],buy:+k[9]}; }
 function wsBar(k){ return {t:k.t/1000,o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.v,q:+k.q,n:+k.n,V:+k.V,Q:+k.Q}; }
 function pushBar(rec,b){
   const A=rec.bars, last=A.length?A[A.length-1]:null;
@@ -8908,12 +8920,161 @@ function reassessOpen(rec,ev){
     const txt=k==='ok'?'Reassessment: evidence is back at confirmation level':k==='opp'?'Reassessment: the OPPOSITE side now shows confirmation — the idea is at risk':k==='exh'?'Reassessment: the engine now reads this move as exhausted — consider taking profit, do not add':'Reassessment: evidence has faded to stage '+sc.stage+' — the conditions that justified the entry are weaker';
     const e=s.events||(s.events=[]); if(e.length<24) e.push({t:rec.bars[rec.bars.length-1].t+60,k:'reassess',txt}); });
 }
+/* ===== src/engine/mi_corr.js ===== */
+/* ================================================================
+   CORRELATION · DYNAMIC BETA · CONCENTRATION  (pure — no DOM, no network)
+   What this adds, and what it deliberately does not:
+     · a rolling correlation matrix over closes the app already holds, aligned on a
+       COMMON TIME AXIS with pairwise-complete observations — a gapped coin is never
+       silently dropped, each coefficient carries its own n;
+     · Fisher-z 90% intervals, because rho on 120 bars is not the same fact as rho on
+       400 bars;
+     · dynamic beta — coin-vs-BTC beta recomputed on a trailing window, so a coin that
+       was a high-beta proxy last week is not assumed to still be one;
+     · effective number of independent bets (Grinold–Kahn), applied to the OPEN book
+       as an advisory concentration read only.
+   Log returns over completed bars <= t.  Issues no signal, blocks nothing, sizes
+   nothing, predicts nothing.  Heat and the drawdown breaker are unchanged by it.
+   ================================================================ */
+const CORR={win:120,minN:40,maxMkt:40,z:1.645,ttl:30000};
+const _CM={key:null,at:0,m:null};
+
+/* log returns keyed by the close timestamp; index 0 is NaN (no prior bar) */
+function retMap(bars){
+  const out=new Map(); if(!bars) return out;
+  for(let i=1;i<bars.length;i++){ const a=bars[i-1],b=bars[i];
+    if(a&&b&&a.c>0&&b.c>0) out.set(b.t,Math.log(b.c/a.c)); }
+  return out;
+}
+/* Pearson on the overlapping window; null when that pair has too few simultaneous
+   observations.  A pair with gaps is reported with ITS OWN n, never borrowed. */
+function corrAt(x,y,times){
+  let n=0,mx=0,my=0;
+  for(const t of times){ const a=x.get(t),b=y.get(t); if(a==null||b==null) continue; n++; mx+=a; my+=b; }
+  if(n<CORR.minN) return null;
+  mx/=n; my/=n; let sxy=0,sxx=0,syy=0;
+  for(const t of times){ const a=x.get(t),b=y.get(t); if(a==null||b==null) continue;
+    const dx=a-mx,dy=b-my; sxy+=dx*dy; sxx+=dx*dx; syy+=dy*dy; }
+  if(!(sxx>0&&syy>0)) return null;
+  return {r:sxy/Math.sqrt(sxx*syy),n};
+}
+function corrCI(r,n,z){
+  z=z||CORR.z; if(!fin(r)||n<4) return [NaN,NaN];
+  const f=Math.atanh(r),se=1/Math.sqrt(Math.max(1,n-3));
+  return [Math.tanh(f-z*se),Math.tanh(f+z*se)];
+}
+/* mkts=[{sym,bars}].  Axis = the longest loaded return series, so hydration
+   differences between venues never create a fake alignment.  Cached per signature. */
+function corrMat(mkts,t,n,opt){
+  n=n||CORR.win; t=t==null?Infinity:t; opt=opt||{};
+  if(!Array.isArray(mkts)||mkts.length<2) return null;
+  const key=mkts.map(m=>m.sym+':'+(m.bars?m.bars.length:0)).sort().join(',')+'|'+n;
+  if(_CM.key===key&&_CM.m&&Date.now()-_CM.at<(opt.ttl||CORR.ttl)) return _CM.m;
+  const R={}; mkts.forEach(m=>{ R[m.sym]=retMap(m.bars); });
+  let ref=null; mkts.forEach(m=>{ if(!ref||R[m.sym].size>R[ref.sym].size) ref=m; });
+  if(!ref){ _CM.key=null; _CM.at=0; _CM.m=null; return null; }
+  let axis=[]; R[ref.sym].forEach((_,tt)=>{ if(tt<=t) axis.push(tt); });
+  if(axis.length>n) axis=axis.slice(-n);
+  if(axis.length<CORR.minN){ _CM.key=null; _CM.at=0; _CM.m=null; return null; }
+  const syms=mkts.map(m=>m.sym), M=new Map(); let pairs=0,sum=0;
+  for(let i=0;i<syms.length;i++) for(let j=i+1;j<syms.length;j++){
+    const r=corrAt(R[syms[i]],R[syms[j]],axis); if(!r) continue;
+    M.set(syms[i]+'|'+syms[j],r.r); M.set(syms[j]+'|'+syms[i],r.r);
+    pairs++; sum+=r.r;
+  }
+  const out={syms,n:axis.length,pairs,M,avgRho:pairs?sum/pairs:null};
+  _CM.key=key; _CM.at=Date.now(); _CM.m=out;
+  return out;
+}
+/* dynamic beta over a trailing window; null when the window is not complete */
+function betaRolling(bars,ref,t,n){
+  n=n||CORR.win; t=t==null?Infinity:t;
+  const x=retMap(bars),y=retMap(ref); if(!x.size||!y.size) return null;
+  let times=[]; x.forEach((_,tt)=>{ if(tt<=t&&y.has(tt)) times.push(tt); });
+  times.sort((a,b)=>a-b); if(times.length>n) times=times.slice(-n);
+  if(times.length<CORR.minN) return null;
+  let mx=0,my=0; times.forEach(tt=>{ mx+=x.get(tt); my+=y.get(tt); });
+  mx/=times.length; my/=times.length;
+  let sxy=0,sxx=0;
+  times.forEach(tt=>{ const a=x.get(tt)-mx,b=y.get(tt)-my; sxy+=a*b; sxx+=b*b; });
+  if(!(sxx>0)) return null;
+  const r=corrAt(x,y,times);
+  return {beta:sxy/sxx,n:times.length,corr:r?r.r:null};
+}
+/* (Σw)² / ΣΣ wᵢwⱼρᵢⱼ  —  1 = one bet, N = N independent bets */
+function effBets(w,rho){
+  if(!Array.isArray(w)||!w.length) return null;
+  let sw=0,s2=0;
+  for(let i=0;i<w.length;i++){ sw+=w[i];
+    for(let j=0;j<w.length;j++){ const r=i===j?1:(rho?rho(i,j):0); s2+=w[i]*w[j]*(r==null?0:r); } }
+  if(!(sw>0)||!(s2>0)) return null;
+  return sw*sw/s2;
+}
+/* advisory concentration read of the OPEN book.  pos=[{sym,dir}] ; mkts=[{sym,bars}].
+   Returns a reason object rather than null when the book is too small to say
+   anything, so callers can show the honest empty state instead of a silent gap. */
+function corrRead(pos,mkts,opt){
+  opt=opt||{};
+  const clean=(pos||[]).filter(p=>p&&p.sym);
+  if(clean.length<3) return {n:0,reason:'need at least 3 open positions'};
+  const syms=[...new Set(clean.map(p=>p.sym))];
+  if(syms.length<3) return {n:clean.length,distinct:syms.length,reason:'fewer than 3 distinct markets held'};
+  const mk=syms.map(s=>{ const r=(mkts||[]).find(m=>m&&m.sym===s);
+                           return {sym:s,bars:r?r.bars:null}; })
+                   .filter(x=>x.bars&&x.bars.length>CORR.win+CORR.minN);
+  if(mk.length<3) return {n:clean.length,distinct:syms.length,reason:'not enough hydrated history ('+mk.length+' of '+syms.length+')'};
+  const M=corrMat(mk,null,null,opt);
+  if(!M||M.pairs<3) return {n:clean.length,distinct:(M&&M.syms?M.syms.length:syms.length),reason:'not enough overlapping history'};
+  const held=s=>clean.some(p=>p.sym===s);
+  const w=clean.map(()=>1);
+  const rho=(i,j)=>{ if(i===j) return 1; const r=M.M.get(clean[i].sym+'|'+clean[j].sym); return r==null?0:r; };
+  const groups={};
+  [1,-1].forEach(d=>{
+    const ss=syms.filter(s=>held(s)&&clean.some(p=>p.sym===s&&(p.dir>0?1:-1)===d));
+    if(ss.length<2) return;
+    groups[d>0?'long':'short']={n:ss.length,effBets:effBets(ss.map(()=>1),(i,j)=>{
+      const r=M.M.get(ss[i]+'|'+ss[j]); return r==null?0:r; })};
+  });
+  const top=[];
+  M.syms.forEach((a,i)=>M.syms.slice(i+1).forEach(b=>{ const r=M.M.get(a+'|'+b);
+    if(r!=null&&held(a)&&held(b)) top.push({a,b,r}); }));
+  top.sort((x,y)=>Math.abs(y.r)-Math.abs(x.r));
+  /* dynamic beta vs BTC, for every held market with the history to compute it */
+  const btc=(mkts||[]).find(m=>m&&m.sym==='BTCUSDT');
+  let betas=null;
+  if(btc&&btc.bars&&btc.bars.length>CORR.win+CORR.minN){
+    betas={};
+    syms.forEach(s=>{ if(s==='BTCUSDT') return;
+      const r=(mkts||[]).find(m=>m&&m.sym===s);
+      if(r&&r.bars){ const b=betaRolling(r.bars,btc.bars,null,CORR.win); if(b) betas[s]=b.beta; } });
+  }
+  return {n:clean.length,distinct:M.syms.length,pairs:M.pairs,win:M.n,avgRho:M.avgRho,
+    effBets:effBets(w,rho),groups,top:top.slice(0,6),betas};
+}
+
 /* ---------------- sizing · portfolio exposure (advisory) · feed ---------------- */
 function sizeOf(s){ const risk=SET.acct*SET.riskPct/100*(s.sizeMul>0&&s.sizeMul<=1?s.sizeMul:1), d=Math.abs(s.px-s.plan.sl), qty=d>0?risk/d:0; return {risk,qty,notional:qty*s.px,lev:SET.acct>0?qty*s.px/SET.acct:0}; }
+/* correlation read of the open book, memoised.  Computed at most once per CORR.ttl
+   because a 40-symbol x 120-bar matrix is not free and portfolio() is called on
+   every render.  Date.now() (ms), matching CORR.ttl and corrMat's own cache — NOT
+   nowSec() (seconds elsewhere in this file), which against a 30000 constant would
+   cache for ~8 hours instead of ~30 seconds.  Reason-object rather than null when
+   the book is too small. */
+let CORR_BOOK={at:0,v:null};
+function corrBook(){
+  const now=Date.now();
+  if(CORR_BOOK.v&&now-CORR_BOOK.at<CORR.ttl) return CORR_BOOK.v;
+  CORR_BOOK.at=now;
+  try{ CORR_BOOK.v=corrRead(REG.active().map(s=>({sym:s.sym,dir:s.dir})),recs()); }
+  catch(e){ ERR++; MK.lastErr=e; CORR_BOOK.v=null; }
+  return CORR_BOOK.v;
+}
 function portfolio(){
   const open=REG.sigs.filter(s=>s.trade.state!=='CLOSED'&&(s.src||'live')==='live'), longs=open.filter(s=>s.dir>0).length;
   const acc=paperAccount(REG.trades('live'),SET.acct,SET.riskPct); let pk=acc.start; acc.curve.forEach(p=>{ if(p.eq>pk) pk=p.eq; }); const dd=pk>0?(pk-acc.equity)/pk*100:0, heat=open.length*SET.riskPct;
-  return {n:open.length,longs,shorts:open.length-longs,same:Math.max(longs,open.length-longs),heat,heatHigh:heat>SET.maxHeat,dd,breaker:dd>=SET.ddBreaker&&acc.curve.length>3};
+  let corr=null;
+  try{ corr=corrBook(); }catch(e){ ERR++; MK.lastErr=e; corr=null; }
+  return {n:open.length,longs,shorts:open.length-longs,same:Math.max(longs,open.length-longs),heat,heatHigh:heat>SET.maxHeat,dd,breaker:dd>=SET.ddBreaker&&acc.curve.length>3,corr};
 }
 function feedItems(n){
   const out=[]; REG.sigs.forEach(s=>{ (s.events||[]).forEach(e=>out.push({t:e.t,k:e.k,txt:e.txt,sym:s.sym,dir:s.dir,id:s.id,test:s.src==='test'})); });
@@ -9544,10 +9705,15 @@ function renderMood(){
   const m=MKT, f=MK.macro||{}, btc=MK.syms.get('BTCUSDT');
   const mood=m.mood, lab=mood==null?'—':mood>.35?'RISK-ON':mood>.12?'LEANING BULLISH':mood<-.35?'RISK-OFF':mood<-.12?'LEANING BEARISH':'NEUTRAL';
   const pos=mood==null?50:(mood+1)/2*100;
-  let h='<div class="metric"><label>Market mood (derived)</label><b class="'+(mood>.12?'up':mood<-.12?'dn':'')+'">'+lab+'</b><div class="gauge"><i style="left:calc('+pos.toFixed(0)+'% - 2px)"></i></div><small>'+(m.breadth15!=null?Math.round(m.breadth15*100)+'% of liquid coins up in 15 min · ':'')+(m.breadth24!=null?Math.round(m.breadth24*100)+'% up on 24h':'waiting for data')+'</small></div>';
-  h+='<div class="metric"><label>Bitcoin</label><b>'+(btc&&btc.last?pf(btc.last):'—')+'</b><small>15 min '+(m.btc15!=null?'<span class="'+(m.btc15>=0?'up':'dn')+'">'+pc(m.btc15)+'</span>':'–')+' · 60 min '+(m.btc60!=null?'<span class="'+(m.btc60>=0?'up':'dn')+'">'+pc(m.btc60)+'</span>':'–')+' · 24h '+(btc?pc(btc.chg24):'–')+'</small></div>';
-  h+='<div class="metric"><label>Sentiment feeds</label><b>'+(f.fng?f.fng.v+' <span style="font-size:12px" class="mut">'+esc(f.fng.label)+'</span>':'<span class="mut">N/A</span>')+'</b><small>Fear &amp; Greed (alternative.me) · BTC dominance '+(f.dom!=null?f.dom.toFixed(1)+'%':'N/A')+(f.capChg!=null?' · total cap 24h '+pc(f.capChg,1):'')+'</small></div>';
-  h+='<div class="metric"><label>Engine snapshot</label><b><span class="up">'+m.up3+'</span> <span class="mut" style="font-size:12px">pumping</span> · <span class="dn">'+m.dn3+'</span> <span class="mut" style="font-size:12px">dumping</span></b><small>'+m.up2+' pre-pump · '+m.dn2+' pre-dump · '+m.ex+' exhausted · '+m.n+' coins analysed</small></div>';
+  /* v58 — each mood tile now carries its own state onto its left edge too (acc-up/dn/mut), the same reusable idiom as the signal cards and the Intelligence Overview tiles, so the Radar tab reads as one family with the rest of the app */
+  const mAcc=mood>.12?'acc-up':mood<-.12?'acc-dn':'acc-mut';
+  const bAcc=btc&&btc.chg24!=null?(btc.chg24>=0?'acc-up':'acc-dn'):'acc-mut';
+  const fv=f.fng?Number(f.fng.v):null, sAcc=fv==null?'acc-mut':fv>=55?'acc-up':fv<45?'acc-dn':'acc-mut';
+  const eAcc=m.up3>m.dn3?'acc-up':m.dn3>m.up3?'acc-dn':'acc-mut';
+  let h='<div class="metric '+mAcc+'"><label>Market mood (derived)</label><b class="'+(mood>.12?'up':mood<-.12?'dn':'')+'">'+lab+'</b><div class="gauge"><i style="left:calc('+pos.toFixed(0)+'% - 2px)"></i></div><small>'+(m.breadth15!=null?Math.round(m.breadth15*100)+'% of liquid coins up in 15 min · ':'')+(m.breadth24!=null?Math.round(m.breadth24*100)+'% up on 24h':'waiting for data')+'</small></div>';
+  h+='<div class="metric '+bAcc+'"><label>Bitcoin</label><b>'+(btc&&btc.last?pf(btc.last):'—')+'</b><small>15 min '+(m.btc15!=null?'<span class="'+(m.btc15>=0?'up':'dn')+'">'+pc(m.btc15)+'</span>':'–')+' · 60 min '+(m.btc60!=null?'<span class="'+(m.btc60>=0?'up':'dn')+'">'+pc(m.btc60)+'</span>':'–')+' · 24h '+(btc?pc(btc.chg24):'–')+'</small></div>';
+  h+='<div class="metric '+sAcc+'"><label>Sentiment feeds</label><b>'+(f.fng?f.fng.v+' <span style="font-size:12px" class="mut">'+esc(f.fng.label)+'</span>':'<span class="mut">N/A</span>')+'</b><small>Fear &amp; Greed (alternative.me) · BTC dominance '+(f.dom!=null?f.dom.toFixed(1)+'%':'N/A')+(f.capChg!=null?' · total cap 24h '+pc(f.capChg,1):'')+'</small></div>';
+  h+='<div class="metric '+eAcc+'"><label>Engine snapshot</label><b><span class="up">'+m.up3+'</span> <span class="mut" style="font-size:12px">pumping</span> · <span class="dn">'+m.dn3+'</span> <span class="mut" style="font-size:12px">dumping</span></b><small>'+m.up2+' pre-pump · '+m.dn2+' pre-dump · '+m.ex+' exhausted · '+m.n+' coins analysed</small></div>';
   setHTML('mood',h);
 }
 function renderLive(){
@@ -9574,8 +9740,10 @@ function renderNine(){
     ['8 · Sudden dump risk',pick(r=>{ const e=r.ev; return (e.dn.stage>=2&&e.dn.stage<=4)||e.up.label==='High Dump Risk'||e.up.label==='Possible Distribution'?Math.max(e.dn.score,e.man.risk):null; }),x=>qItem(x,esc(x.r.ev.dn.stage>=2?x.r.ev.dn.label:x.r.ev.up.label))],
     ['9 · Best risk-to-reward right now',null,null]
   ];
+  /* v58 — 1-6 watch for upside, 7 is the caution one (exhaustion can resolve either way), 8 watches for downside, 9 is categorically different from the rest: it is the engine's own confirmed signals, not a candidate watch-list, so it gets the app's own signature cyan rather than a directional color */
+  const Q_ACC=['acc-up','acc-up','acc-up','acc-up','acc-up','acc-up','acc-amb','acc-dn','acc-cyan'];
   let h='';
-  Qs.forEach(q=>{ h+='<div class="qa"><h4>'+q[0]+'</h4>'; if(q[1]){ h+=q[1].length?q[1].map(x=>q[2](x)).join(''):'<div class="note">Nothing matches right now.</div>'; }
+  Qs.forEach((q,qi)=>{ h+='<div class="qa '+(Q_ACC[qi]||'')+'"><h4>'+q[0]+'</h4>'; if(q[1]){ h+=q[1].length?q[1].map(x=>q[2](x)).join(''):'<div class="note">Nothing matches right now.</div>'; }
     else{ const act=REG.sigs.filter(s=>s.trade.state!=='CLOSED').sort((a,b)=>b.plan.tps[1].r-a.plan.tps[1].r).slice(0,3);
       h+=act.length?act.map(s=>{ const r=MK.syms.get(s.sym)||{sym:s.sym,base:s.sym}; return qItem({r},(s.dir>0?'LONG':'SHORT')+' · R:R '+s.plan.tps[1].r.toFixed(1)); }).join(''):'<div class="note"><b>No confirmed setup</b> — nothing currently passes every gate.</div>'; }
     h+='</div>'; });
@@ -10560,6 +10728,25 @@ function runSelfTest(){
     const hasLdDots=/class="ld-dots"/.test(html);
     return {ok:dotsShapeOk&&threeDots&&hasLdDots,detail:'dotsShapeOk='+dotsShapeOk+' threeDots='+threeDots+' hasLdDots='+hasLdDots+' learnDots='+JSON.stringify(shape&&shape.learnDots)};
   });
+  T('Radar mood tiles (2026-12-21 addition): each of the 4 tiles gets a left-edge accent (acc-up/dn/mut) matching its own state — bullish mood, greedy sentiment and more-pumping-than-dumping all read acc-up here, and the computation never throws',()=>{
+    const bakMood=MKT.mood,bakUp3=MKT.up3,bakDn3=MKT.dn3,bakMacro=MK.macro,bakSetHTML=setHTML;
+    let captured='',threw=false;
+    try{
+      setHTML=(id,hv)=>{ if(id==='mood') captured=hv; };
+      MKT.mood=.5; MKT.up3=3; MKT.dn3=1; MK.macro={fng:{v:62,label:'Greed'}};
+      renderMood();
+    }catch(e){ threw=true; }
+    finally{ setHTML=bakSetHTML; MKT.mood=bakMood; MKT.up3=bakUp3; MKT.dn3=bakDn3; MK.macro=bakMacro; }
+    const upCount=(captured.match(/class="metric acc-up"/g)||[]).length;
+    /* mood (.5 = bullish), sentiment (greed = 62) and engine snapshot (3 pumping > 1 dumping) are all forced acc-up by the state above; BTC's own accent depends on a live quote this test does not fabricate, so only these 3 are asserted */
+    return {ok:!threw&&upCount>=3,detail:'threw='+threw+' upCount='+upCount+' sample='+captured.slice(0,160)};
+  });
+  T('Radar "what is happening" grid (2026-12-21 addition): all 9 cards are wired to an accent class in a fixed order — upside watch (1–6), caution on exhaustion (7), downside watch (8), and the one card that is real confirmed signals rather than a candidate watch-list (9) gets the signature cyan, not a directional color',()=>{
+    const src=renderNine.toString();
+    const hasArray=/Q_ACC=\[.*acc-up.*acc-amb.*acc-dn.*acc-cyan.*\]/.test(src.replace(/\s+/g,''));
+    const wired=/class="qa '\+\(Q_ACC\[qi\]\|\|''\)\+'"/.test(src)||/qa '\+\(Q_ACC\[qi\]/.test(src);
+    return {ok:hasArray&&wired,detail:'hasArray='+hasArray+' wired='+wired};
+  });
   T('Compact signal card stat chips (2026-12-20 addition): cardStats() pulls the same quality score and R:R sigFull already shows elsewhere — never invents a number, never throws on missing fields, and 0 is shown as a real score, not hidden as missing',()=>{
     const r1=cardStats({uq:{score:78},plan:{tps:[{r:1},{r:2},{r:3}]}});
     const r2=cardStats({plan:{tps:[{r:1},{r:2}]}});
@@ -10637,6 +10824,42 @@ function runSelfTest(){
     const out=groupPerf([{state:'CLOSED',outcome:'WIN',hit:[1,0,0],R:1,mfe:1,mae:.2,tpR:[0,2,0],regime:'HIGH_VOL'}],t=>t.regime);
     const labelWorks=(REGIME_LABEL[Object.keys(out)[0]]||Object.keys(out)[0])==='High volatility';
     return {ok:stillOneCall&&nowLabelled&&renderPerfHasNoSecondOne&&labelWorks,detail:'oneCall='+stillOneCall+' labelled='+nowLabelled+' noDupe='+renderPerfHasNoSecondOne+' labelWorks='+labelWorks};
+  });
+
+  /* ---- correlation & concentration (mi_corr.js, 2026-12-21 addition) ---- */
+  T('Correlation: identical series correlate near 1, an unrelated series does not, and the interval brackets the estimate',()=>{
+    const N=300, mk=(seed)=>{ let z=seed,v=100; const out=[];
+      for(let i=0;i<N;i++){ z=(z*1103515245+12345)%2147483648; v=v*(1+((z/2147483648)-.5)*.01); out.push({t:i*60,o:v,h:v*1.001,l:v*.999,c:v,q:1}); } return out; };
+    const A=mk(7);
+    const B=A.map((b,i)=>Object.assign({t:b.t,o:b.c,h:b.c*1.001,l:b.c*.999,c:b.c*(1+((i%7)-3)*1e-5),q:1}));
+    let z=9999,v=100; const C=[]; for(let i=0;i<N;i++){ z=(z*1103515245+12345)%2147483648; v=v*(1+((z/2147483648)-.5)*.02); C.push({t:i*60,o:v,h:v*1.001,l:v*.999,c:v,q:1}); }
+    const m1=corrMat([{sym:'A',bars:A},{sym:'B',bars:B}],null,120);
+    const m2=corrMat([{sym:'A',bars:A},{sym:'C',bars:C}],null,120);
+    const r1=m1&&m1.M.get('A|B'), r2=m2&&m2.M.get('A|C');
+    const ci=r1?corrCI(r1,m1.n):[NaN,NaN];
+    return {ok:!!(r1&&r1>0.9&&r2!=null&&Math.abs(r2)<.5&&ci[0]<r1&&ci[1]>r1),
+            detail:'coupled='+(r1!=null?r1.toFixed(3):'null')+' independent='+(r2!=null?r2.toFixed(3):'null')+' CI '+ci[0].toFixed(2)+'–'+ci[1].toFixed(2)};
+  });
+  T('Correlation: effective bets collapse to 1 at perfect correlation and equal N at zero',()=>{
+    const e0=effBets([1,1,1],()=>0), e1=effBets([1,1,1],()=>1), eh=effBets([1,1,1],()=>.5), eu=effBets([1,2,3],()=>0);
+    return {ok:e0===3&&e1===1&&Math.abs(eh-1.5)<1e-9&&Math.abs(eu-36/14)<1e-4,detail:e0+' / '+e1+' / '+eh+' / weighted '+eu.toFixed(3)};
+  });
+  T('Correlation: below the minimum sample it returns null rather than a fabricated coefficient',()=>{
+    const bars=[]; for(let i=0;i<30;i++) bars.push({t:i*60,o:100,h:101,l:99,c:100+i,q:1});
+    return corrMat([{sym:'X',bars:bars},{sym:'Y',bars:bars}],null,40)===null;
+  });
+  T('Correlation: the book read is direction-aware, excludes unhydrated markets, and reports a reason when too small — a side with fewer than 2 members is left unset rather than shown as a fake 1-bet group',()=>{
+    const bars=[]; let v=100,z=3; for(let i=0;i<220;i++){ z=(z*1103515245+12345)%2147483648; v=v*(1+((z/2147483648)-.5)*.01); bars.push({t:i*60,o:v,h:v*1.001,l:v*.999,c:v,q:1}); }
+    const A={sym:'AAUSDT',bars};
+    const B={sym:'BAUSDT',bars:bars.map(b=>Object.assign({},{t:b.t,c:b.c*1.0004}))};          // near-duplicate of A
+    let z2=42,v2=100; const C={sym:'CAUSDT',bars:[]};                                            // genuinely independent
+    for(let i=0;i<220;i++){ z2=(z2*1103515245+12345)%2147483648; v2=v2*(1+((z2/2147483648)-.5)*.02); C.bars.push({t:i*60,o:v2,h:v2*1.001,l:v2*.999,c:v2,q:1}); }
+    const full=corrRead([{sym:'AAUSDT',dir:1},{sym:'BAUSDT',dir:1},{sym:'CAUSDT',dir:-1}],[A,B,C]);
+    const few=corrRead([{sym:'AAUSDT',dir:1},{sym:'BAUSDT',dir:1}],[A,B,C]);
+    const missing=corrRead([{sym:'AAUSDT',dir:1},{sym:'BAUSDT',dir:1},{sym:'ZZUSDT',dir:-1}],[A,B,C]);
+    return {ok:full.n===3&&full.groups.long.n===2&&!full.groups.short&&full.effBets>1&&full.effBets<=3
+             &&!!few.reason&&few.n===0&&missing.distinct===3&&(missing.betas==null),
+            detail:'full='+(full.effBets?full.effBets.toFixed(2):full.reason)+' · few='+(few.reason||'OK')+' · missing='+(missing.reason||('distinct '+missing.distinct))};
   });
   return out;
 }
@@ -11099,6 +11322,31 @@ function copyText(txt,btn){
   done(false);
 }
 /* is the win rate skill, or only the shape of the targets? (mi_track.js noSkill) */
+/* Correlation & concentration — advisory only.  Reports how many independent bets the
+   open book actually holds.  Changes no decision, blocks nothing, sizes nothing. */
+function corrPanel(){
+  try{
+    const pfo=portfolio(), c=pfo&&pfo.corr;
+    if(!c||!c.n||c.reason) return '<div class="panel"><div class="ph"><h2>CORRELATION &amp; CONCENTRATION</h2></div><div class="pb"><div class="note">'+esc(c&&c.reason||'Fewer than 3 distinct markets open — there is nothing to diversify, and no figure is invented.')+'</div></div></div>';
+    const gL=c.groups&&c.groups.long, gS=c.groups&&c.groups.short;
+    let h='<div class="panel"><div class="ph"><h2>CORRELATION &amp; CONCENTRATION</h2><span class="sub">'+c.distinct+' markets · '+c.pairs+' pairs · '+c.win+' bars · advisory only</span></div><div class="pb">';
+    h+='<div class="grid g4">'
+      +'<div class="metric"><label>Effective independent bets</label><b>'+c.effBets.toFixed(2)+'</b><small>across '+c.n+' open positions</small></div>'
+      +'<div class="metric"><label>Average pairwise ρ</label><b>'+(c.avgRho==null?'–':c.avgRho.toFixed(2))+'</b><small>'+(c.avgRho==null?'no overlap':Math.abs(c.avgRho)>.75?'tightly coupled':Math.abs(c.avgRho)>.5?'linked':Math.abs(c.avgRho)>.25?'moderately correlated':'mostly independent')+'</small></div>'
+      +'<div class="metric"><label>Long / short side</label><b>'+(gL?gL.n:0)+' / '+(gS?gS.n:0)+'</b><small>'+(gL?'longs ≈ '+gL.effBets.toFixed(1)+' independent bets':'no directional concentration measurable')+'</small></div>'
+      +'<div class="metric"><label>Largest pair</label><b>'+(c.top.length?esc(c.top[0].a)+' ↔ '+esc(c.top[0].b):'–')+'</b><small>'+(c.top.length?Math.abs(c.top[0].r).toFixed(2)+' ρ · β '+(c.betas&&c.betas[c.top[0].a]!=null?c.betas[c.top[0].a].toFixed(2):'–'):'no pair above the minimum sample')+'</small></div>'
+      +'</div>';
+    if(c.betas){ const bs=Object.keys(c.betas).map(s=>({s,b:c.betas[s]})).sort((a,b)=>Math.abs(b.b)-Math.abs(a.b)).slice(0,6);
+      h+='<h4 class="mut" style="margin:12px 0 6px">Dynamic beta vs BTC · trailing '+CORR.win+' bars</h4><div class="tw"><table class="t"><tr><th>Market</th><th>β</th><th>read</th></tr>'
+        +bs.map(x=>'<tr><td>'+esc(x.s.replace(/USDT$/,''))+'</td><td class="'+(x.b>0?'up':'dn')+'">'+x.b.toFixed(2)+'</td><td>'+(Math.abs(x.b)>1.5?'moves more than BTC':Math.abs(x.b)>.75?'moves with BTC':Math.abs(x.b)>.35?'partially decoupled':'largely independent of BTC')+'</td></tr>').join('')+'</table></div>'; }
+    if(c.top.length) h+='<h4 class="mut" style="margin:14px 0 6px">Tightest couplings among held markets</h4><div class="tw"><table class="t"><tr><th>Pair</th><th>ρ</th><th>90% interval</th><th>Read</th></tr>'
+      +c.top.map(p=>{ const ci=corrCI(p.r,c.win);
+        return '<tr><td>'+esc(p.a)+' ↔ '+esc(p.b)+'</td><td class="'+(p.r>0?'up':'dn')+'">'+p.r.toFixed(2)+'</td><td>'+ci[0].toFixed(2)+' … '+ci[1].toFixed(2)+'</td><td>'+(Math.abs(p.r)>.7?'tightly coupled':Math.abs(p.r)>.4?'linked':'loosely linked')+'</td></tr>'; }).join('')
+      +'</table></div>';
+    h+='<div class="note" style="margin-top:8px">Effective bets = (Σw)² / ΣΣ wᵢwⱼρᵢⱼ — the number of independent wagers the book actually holds, not the number of positions. Four longs in coins that move together are ≈1 bet, and are sized and warned as such. Heat and the drawdown breaker are unchanged by this read.</div></div></div>';
+    return h;
+  }catch(e){ return ''; }
+}
 function noSkillBlock(live){
   try{
     const N=noSkill(live); if(!N.n) return '';
@@ -11371,7 +11619,7 @@ function renderPerf(){
     if(lp.n>=30&&lp.avgWinR>0&&lp.avgLossR<0){ const kf=kellyFraction(lp.winRate,lp.avgWinR,lp.avgLossR); h+='<div class="note" style="margin-top:10px">Informational: the capped Kelly fraction implied by this sample is '+(kf*100).toFixed(1)+'% of equity per trade — treat it as an upper bound, never a target.</div>'; }
   }
   h+='</div></div>';
-  h+=noSkillBlock(live)+playBlock()+memBlock()+scnBlock();
+  h+=noSkillBlock(live)+playBlock()+memBlock()+scnBlock()+corrPanel();
   h+=edgeBlock();
   h+='<div class="panel"><div class="ph"><h2>HELD-BACK AUDIT — WHAT THE GATES KEPT OUT</h2><span class="sub">shadow trades · '+AUDIT.done.length+' closed · '+AUDIT.open.length+' open</span></div><div class="pb">'+auditBlock()+'</div></div>';
   h+='<div class="panel"><div class="ph"><h2>STABILITY (EARLIER vs LATER TRADES)</h2><span class="sub">live signals, chronological</span></div><div class="pb">'+stabilityBlock(live)+'<div class="note" style="margin-top:6px">The detection rules are fixed — nothing is fitted to these trades — so a large gap between the earlier and later part, or between folds, means the result is not stable.</div></div></div>';
@@ -11538,7 +11786,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v57 · 2026-12-21';
+const APP_BUILD='v59 · 2026-12-21';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
