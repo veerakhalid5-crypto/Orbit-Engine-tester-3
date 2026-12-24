@@ -8580,7 +8580,7 @@ function selftest(){
     detail:H?H.rows.length+' bins':'null'});
   return {out,pass:out.filter(x=>x.ok).length,fail:out.filter(x=>!x.ok).length};
 }
-module.exports={SEAS,breadth,seasonRead,FUND,aggFunding,fundZOf,liqHeat,liqPanel,seasonTile,selftest};
+if(typeof module!=='undefined') module.exports={SEAS,breadth,seasonRead,FUND,aggFunding,fundZOf,liqHeat,liqPanel,seasonTile,selftest};
 
 
 if(typeof window!=='undefined'){ Object.assign(window, {SEAS,breadth,seasonRead,FUND,aggFunding,fundZOf,liqHeat,liqPanel,seasonTile}); window.mi_season_selftest=selftest; }
@@ -8670,7 +8670,7 @@ function selftest(){
     ok:indSeries(F,IND.look-1)===null,detail:'t='+(IND.look-1)+' -> null'});
   return {out,pass:out.filter(x=>x.ok).length,fail:out.filter(x=>!x.ok).length};
 }
-module.exports={IND,indSeries,indWindow,squeezeState,selftest};
+if(typeof module!=='undefined') module.exports={IND,indSeries,indWindow,squeezeState,selftest};
 
 
 if(typeof window!=='undefined'){ Object.assign(window, {IND,indSeries,indWindow,squeezeState}); window.mi_ind_selftest=selftest; }
@@ -8745,7 +8745,7 @@ function selftest(){
     ok:/stale/i.test(hs),detail:hs.slice(0,60)});
   return {out,pass:out.filter(x=>x.ok).length,fail:out.filter(x=>!x.ok).length};
 }
-module.exports={depthBook,depthPanel,STALE_MS,selftest};
+if(typeof module!=='undefined') module.exports={depthBook,depthPanel,STALE_MS,selftest};
 
 
 if(typeof window!=='undefined'){ Object.assign(window, {depthBook,depthPanel,STALE_MS}); window.mi_depth_selftest=selftest; }
@@ -9077,7 +9077,7 @@ function selftest(){
     detail:TOOLS.length+' tools: '+TOOLS.map(t=>t.name).join(', ')});
   return {out,pass:out.filter(x=>x.ok).length,fail:out.filter(x=>!x.ok).length};
 }
-module.exports={DRAWV,SAVE_DEBOUNCE,MAX_OBJ,FIB_R,FIB_E,GANN_SLOPES,makeProj,createDraw,paintDraw,hitDraw,anchorAt,T_TREND,T_HLINE,T_RAY,T_RECT,T_FIB,T_FIBX,T_CHAN,T_PFORK,T_GANN,T_MEASURE,T_TEXT,TOOLS,fmtP,selftest};
+if(typeof module!=='undefined') module.exports={DRAWV,SAVE_DEBOUNCE,MAX_OBJ,FIB_R,FIB_E,GANN_SLOPES,makeProj,createDraw,paintDraw,hitDraw,anchorAt,T_TREND,T_HLINE,T_RAY,T_RECT,T_FIB,T_FIBX,T_CHAN,T_PFORK,T_GANN,T_MEASURE,T_TEXT,TOOLS,fmtP,selftest};
 
 
 if(typeof window!=='undefined'){ Object.assign(window, {DRAWV,SAVE_DEBOUNCE,MAX_OBJ,FIB_R,FIB_E,GANN_SLOPES,makeProj,createDraw,paintDraw,hitDraw,anchorAt,T_TREND,T_HLINE,T_RAY,T_RECT,T_FIB,T_FIBX,T_CHAN,T_PFORK,T_GANN,T_MEASURE,T_TEXT,TOOLS,fmtP}); window.mi_draw_selftest=selftest; }
@@ -15475,7 +15475,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v60 · 2026-12-23';
+const APP_BUILD='v60.1 · 2026-12-24';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
