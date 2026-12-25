@@ -13266,13 +13266,15 @@ const LS_KEY='orbit17_v1', LS_BT='orbit17_bt1';
 function venueName(v){ return v==='B'?'Bybit USDT perpetual':v==='S'?'Binance spot':'Binance USDT-M perpetual'; }
 function venueTag(v){ return v==='B'?'Bybit F':v==='S'?'Binance spot':'Binance F'; }
 function venueKind(v){ return v==='B'?'Bybit perp':v==='S'?'spot':'perp'; }
-const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',scanDir:'',scanTf:'',scanQ:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1}};
+const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',scanDir:'',scanTf:'',scanQ:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1,ema:0,bb:0,osc:0}};
 let toastN=0, audioCtx=null;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $q=(s,r)=>(r||document).querySelector(s), $$=(s,r)=>[].slice.call((r||document).querySelectorAll(s));
 const money=x=>'$'+fmtMoney(x||0), pc=(x,d)=>fin(x)?(x>=0?'+':'')+x.toFixed(d==null?2:d)+'%':'–';
 const hhmm=t=>{ const d=new Date(t*1000); return d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); };
 const dhm=t=>{ const d=new Date(t*1000); return d.toLocaleDateString([], {month:'short',day:'numeric'})+' '+hhmm(t); };
+const dOnly=t=>new Date(t*1000).toLocaleDateString([], {month:'short',day:'numeric'});
+const chartAxisLabel=(t,tf)=>(tf==='12h'||tf==='1d')?dOnly(t):hhmm(t);          /* 12h/1d candles usually close at the same clock time every day, so a time-of-day label would repeat itself down the whole axis — a date reads correctly there instead */
 const ago=sec=>{ sec=Math.max(0,sec|0); return sec<90?sec+'s':sec<5400?Math.round(sec/60)+'m':(sec/3600).toFixed(1)+'h'; };
 
 /* ---------------- persistence ---------------- */
@@ -14661,6 +14663,41 @@ function runSelfTest(){
         detail:'matching filter renders the row '+hit.includes('RENDERTEST')+' · non-matching timeframe shows the empty state '+miss.includes('No unmitigated')};
     } finally { MK.syms.delete(key); UI.scanQ=savedQ; UI.scanTf=savedTf; UI.scanDir=savedDir; renderScan(); }
   });
+  T('Chart indicators: chartInd() agrees exactly with the engine\'s own emaArr/rsiArr/macdArr/qSma/qStd helpers run on the same closes (2026-12-25 addition)',()=>{
+    const n=260, bars=[]; for(let i=0;i<n;i++){ const c=100+Math.sin(i/13)*8+i*0.05; bars.push({t:i*60,o:c,h:c+1,l:c-1,c,q:10}); }
+    const C=bars.map(b=>b.c), got=chartInd(bars);
+    const wantEma99=emaArr(C,99), wantRsi=rsiArr(C,14), wantMacd=macdArr(C);
+    const t=n-1, eqArr=(a,b)=>a.length===b.length&&a.every((v,i)=>(!fin(v)&&!fin(b[i]))||Math.abs(v-b[i])<1e-9);
+    const m=qSma(C,20,t), sd=qStd(C,20,t,m), bbOk=Math.abs(got.bbMid[t]-m)<1e-9&&Math.abs(got.bbUp[t]-(m+2*sd))<1e-9&&Math.abs(got.bbLo[t]-(m-2*sd))<1e-9;
+    const sigOk=Math.abs((got.macd[t]-got.macdHist[t])-(wantMacd.line[t]-wantMacd.hist[t]))<1e-9;
+    return {ok:eqArr(got.ema99,wantEma99)&&eqArr(got.rsi,wantRsi)&&eqArr(got.macd,wantMacd.line)&&eqArr(got.macdHist,wantMacd.hist)&&bbOk&&sigOk,
+      detail:'ema99 matches '+eqArr(got.ema99,wantEma99)+' · rsi matches '+eqArr(got.rsi,wantRsi)+' · macd matches '+eqArr(got.macd,wantMacd.line)+' · bollinger matches '+bbOk+' · derived signal line matches '+sigOk};
+  });
+  T('Chart: EMA/Bollinger/RSI·MACD layers draw without throwing, and the RSI/MACD subpanel grows and shrinks the canvas by exactly its own height (2026-12-25 addition)',()=>{
+    const key='SELFTEST_CHARTUSDT', savedLayers=Object.assign({},UI.layers);
+    try{
+      const n=260, bars=[]; for(let i=0;i<n;i++){ const c=100+Math.sin(i/13)*8+i*0.05; bars.push({t:Math.floor(Date.now()/1000)-(n-i)*60,o:c,h:c+1,l:c-1,c,q:10}); }
+      const rec={sym:key,base:'SELFTEST',bars,stale:false,venue:'F',last:bars[bars.length-1].c};
+      MK.syms.set(key,rec);
+      const cv=document.createElement('canvas'); document.body.appendChild(cv); cv.style.width='400px';
+      Object.assign(UI.layers,{ema:0,bb:0,osc:0}); const before=drawChart(cv,rec,1,[]), h0=cv.style.height;
+      Object.assign(UI.layers,{ema:1,bb:1,osc:0}); const withOverlays=drawChart(cv,rec,1,[]), h1=cv.style.height;
+      Object.assign(UI.layers,{ema:1,bb:1,osc:1}); const withOsc=drawChart(cv,rec,1,[]), h2=cv.style.height;
+      Object.assign(UI.layers,{ema:0,bb:0,osc:0}); const after=drawChart(cv,rec,1,[]), h3=cv.style.height;
+      cv.remove();
+      const grew=parseInt(h2)-parseInt(h1);
+      return {ok:before===null&&withOverlays===null&&withOsc===null&&after===null&&h0===h1&&h1===h3&&grew>=120&&grew<=136,
+        detail:'base='+h0+' overlays='+h1+' +osc='+h2+' back='+h3+' · subpanel grew by '+grew+'px (want ~128)'};
+    } finally { MK.syms.delete(key); Object.assign(UI.layers,savedLayers); }
+  });
+  T('Chart: the x-axis label switches from time-of-day to a calendar date on 12h/1D candles, so same-clock-time daily closes no longer repeat an identical label (2026-12-25 addition)',()=>{
+    const t1=Math.floor(Date.now()/1000), t2=t1-86400, t3=t1-2*86400;
+    const timeLabelsSame=hhmm(t1)===hhmm(t2)&&hhmm(t2)===hhmm(t3);
+    const dateLabelsDiffer=chartAxisLabel(t1,'1d')!==chartAxisLabel(t2,'1d')&&chartAxisLabel(t2,'1d')!==chartAxisLabel(t3,'1d');
+    const intradayUnchanged=chartAxisLabel(t1,'15m')===hhmm(t1)&&chartAxisLabel(t1,'1h')===hhmm(t1);
+    return {ok:timeLabelsSame&&dateLabelsDiffer&&intradayUnchanged,
+      detail:'same time-of-day every day, the bug this fixes: '+timeLabelsSame+' · 1D labels now differ day to day: '+dateLabelsDiffer+' · intraday timeframes left unchanged: '+intradayUnchanged};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -14763,25 +14800,61 @@ function xAtTime(bars,ts){                                                      
   const t0=bars[lo].t,t1=bars[hi].t,f=t1>t0?(ts-t0)/(t1-t0):0; return lo+f;
 }
 let CHX=null;                                           /* the crosshair being inspected right now: {i: fractional bar index, sticky: true once tapped — kept until tapped away; false while only hovered} */
+/* ---------------- chart indicators (EMA / Bollinger / RSI / MACD) ----------------
+   Computed fresh from the exact candle buffer the open chart is already showing (the same
+   `full` array chartBarsFor() returns for the selected timeframe) — never from the engine's
+   own per-timeframe F object, so there is no risk of a different lookback window or a
+   different timeframe's candles lining up against the wrong bars.  Pure reuse of the
+   already-existing emaArr/qSma/qStd/rsiArr/macdArr helpers — no new indicator math. */
+function chartInd(full){
+  const C=full.map(b=>b.c), n=C.length;
+  const bbMid=new Array(n).fill(NaN), bbUp=new Array(n).fill(NaN), bbLo=new Array(n).fill(NaN);
+  for(let t=0;t<n;t++){ const m=qSma(C,20,t); if(fin(m)){ const sd=qStd(C,20,t,m); bbMid[t]=m; bbUp[t]=m+2*sd; bbLo[t]=m-2*sd; } }
+  const mc=macdArr(C);
+  return{ ema20:emaArr(C,20), ema50:emaArr(C,50), ema99:emaArr(C,99), ema200:emaArr(C,200),
+    bbMid,bbUp,bbLo, rsi:rsiArr(C,14), macd:mc.line, macdHist:mc.hist, macdSig:mc.line.map((v,i)=>v-mc.hist[i]) };
+}
 function drawChart(cv,rec,tf,ov){
   if(!cv||!rec||!rec.bars.length) return 'noData'; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
   const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600, H=Math.round(Math.min(400,Math.max(250,W*.52)));
-  cv.style.height=H+'px'; cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  const hasOsc=!!UI.layers.osc, oscH=hasOsc?128:0, totalH=H+oscH;                /* osc adds its own strip below — the price/volume pane above (H) stays pixel-identical either way */
+  cv.style.height=totalH+'px'; cv.width=Math.round(W*dpr); cv.height=Math.round(totalH*dpr); const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
   let full=chartBarsFor(rec,tf);
   if(tf===1&&rec.live&&rec.live.m===Math.floor(nowMs()/60000)) full=full.concat([{t:rec.live.m*60,o:rec.live.o,h:rec.live.h,l:rec.live.l,c:rec.live.c,q:0,Q:0}]);
-  const fn=full.length; if(fn<2){ g.clearRect(0,0,W,H); cv._geo=null; return 'thin'; }
+  const fn=full.length; if(fn<2){ g.clearRect(0,0,W,totalH); cv._geo=null; return 'thin'; }
   const key=chvKey(rec.sym,tf), view=chvGet(key,fn), bars=full.slice(fn-view.gap-view.count,fn-view.gap);
-  const n=bars.length; if(n<2){ g.clearRect(0,0,W,H); cv._geo=null; return 'thin'; }
+  const n=bars.length; if(n<2){ g.clearRect(0,0,W,totalH); cv._geo=null; return 'thin'; }
   const padR=64, padT=10, padB=18, ph=Math.round(H*.74), vh=H-ph-padB, cw=(W-padR)/n;
   let hi=-Infinity,lo=Infinity,vmax=0; bars.forEach(b=>{ if(b.h>hi) hi=b.h; if(b.l<lo) lo=b.l; if(b.q>vmax) vmax=b.q; });
   (ov||[]).forEach(o=>{ if(o.p>lo*.9&&o.p<hi*1.1&&o.fit){ hi=Math.max(hi,o.p); lo=Math.min(lo,o.p); } });
+  const wantEma=!!UI.layers.ema, wantBb=!!UI.layers.bb, IND=(wantEma||wantBb||hasOsc)?chartInd(full):null;
+  const sl=arr=>arr.slice(fn-view.gap-view.count,fn-view.gap), indVis={};
+  if(IND){
+    if(wantEma){ ['ema20','ema50','ema99','ema200'].forEach(k=>{ const a=sl(IND[k]); indVis[k]=a; a.forEach(v=>{ if(fin(v)){ if(v>hi) hi=v; if(v<lo) lo=v; } }); }); }
+    if(wantBb){ ['bbUp','bbMid','bbLo'].forEach(k=>{ const a=sl(IND[k]); indVis[k]=a; a.forEach(v=>{ if(fin(v)){ if(v>hi) hi=v; if(v<lo) lo=v; } }); }); }
+    if(hasOsc){ ['rsi','macd','macdHist','macdSig'].forEach(k=>{ indVis[k]=sl(IND[k]); }); }
+  }
   const rng=(hi-lo)||hi*.01, Y=p=>padT+(hi-p)/rng*(ph-padT-6), X=i=>i*cw+cw/2;
-  g.clearRect(0,0,W,H); g.font='10px ui-monospace,Menlo,monospace'; g.textBaseline='middle';
+  g.clearRect(0,0,W,totalH); g.font='10px ui-monospace,Menlo,monospace'; g.textBaseline='middle';
   g.strokeStyle='#1F2937'; g.lineWidth=1; g.fillStyle='#8B96A5';
   for(let k=0;k<=4;k++){ const p=lo+rng*k/4, y=Y(p); g.beginPath(); g.moveTo(0,y); g.lineTo(W-padR,y); g.stroke(); g.fillText(pf(p),W-padR+5,y); }
   bars.forEach((b,i)=>{ const up=b.c>=b.o, col=up?'#10B981':'#EF4444', x=X(i); g.strokeStyle=col; g.fillStyle=col; g.beginPath(); g.moveTo(x,Y(b.h)); g.lineTo(x,Y(b.l)); g.stroke();
     const y1=Y(Math.max(b.o,b.c)), y2=Y(Math.min(b.o,b.c)); g.fillRect(x-cw*.35,y1,Math.max(cw*.7,1),Math.max(y2-y1,1));
     if(vmax>0&&b.q>0){ g.globalAlpha=.35; const vhh=b.q/vmax*vh; g.fillRect(x-cw*.35,H-padB-vhh,Math.max(cw*.7,1),vhh); g.globalAlpha=1; } });
+  if(indVis.bbUp){ /* band drawn before EMA/candles-on-top labels so it reads as a backdrop, not a foreground line */
+    const bu=indVis.bbUp, bl=indVis.bbLo, bm=indVis.bbMid, clampY=v=>Y(Math.max(lo,Math.min(hi,v)));
+    g.strokeStyle='#818CF8'; g.lineWidth=1; g.setLineDash([2,3]); g.globalAlpha=.85;
+    [bu,bl].forEach(arr=>{ g.beginPath(); let st=false; arr.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y=clampY(v); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y); }); g.stroke(); });
+    g.setLineDash([]); g.beginPath(); let st2=false;
+    bm.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y=clampY(v); if(!st2){ g.moveTo(x,y); st2=true; } else g.lineTo(x,y); }); g.stroke();
+    g.globalAlpha=1;
+  }
+  [['ema20','#38BDF8'],['ema50','#FACC15'],['ema99','#FB923C'],['ema200','#E879F9']].forEach(([k,col])=>{
+    const arr=indVis[k]; if(!arr) return;
+    g.strokeStyle=col; g.lineWidth=1.3; g.beginPath(); let st=false;
+    arr.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y=Y(Math.max(lo,Math.min(hi,v))); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y); });
+    g.stroke();
+  });
   const vis=(ov||[]).filter(o=>o.p>=lo&&o.p<=hi); vis.forEach(o=>{ if(o.zone){ const y1=Y(Math.min(hi,o.top)), y2=Y(Math.max(lo,o.bot)); g.globalAlpha=.14; g.fillStyle=o.c; g.fillRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=.55; g.strokeStyle=o.c; g.lineWidth=1; g.setLineDash([]); g.strokeRect(0,y1,W-padR,Math.max(2,y2-y1)); g.globalAlpha=1; return; } if(o.diag){ const x1=X(xAtTime(bars,o.t1)), x2=X(xAtTime(bars,o.t2)); g.strokeStyle=o.c; g.lineWidth=o.w||1.3; g.setLineDash(o.dash||[]); g.beginPath(); g.moveTo(x1,Y(o.p1)); g.lineTo(x2,Y(o.p2)); g.stroke(); g.setLineDash([]); return; } const y=Y(o.p); g.strokeStyle=o.c; g.lineWidth=o.w||1; g.setLineDash(o.dash||[]); g.beginPath(); g.moveTo(0,y); g.lineTo(W-padR,y); g.stroke(); g.setLineDash([]); });
   { /* labels: plan lines (entry/stop/targets) get priority; a label that would sit on top of another moves to the right-hand side, or is dropped */
     g.font='9.5px ui-monospace,Menlo,monospace'; const used={l:[],r:[]}, pri=o=>o.fit!==undefined?0:1, free=(a,y)=>a.every(v=>Math.abs(v-y)>=14);
@@ -14795,7 +14868,7 @@ function drawChart(cv,rec,tf,ov){
     const t=pf(lastP); g.font='9.5px ui-monospace,Menlo,monospace'; const tw=g.measureText(t).width+8;
     g.fillStyle=col; g.fillRect(W-padR,y-8,tw+2,16); g.fillStyle='#07110B'; g.fillText(t,W-padR+4,y+.5); g.font='10px ui-monospace,Menlo,monospace'; }
   g.fillStyle='#8B96A5'; g.font='10px ui-monospace,Menlo,monospace';
-  for(let k=0;k<5;k++){ const i=Math.floor((n-1)*k/4); g.fillText(hhmm(bars[i].t),Math.min(X(i)-14,W-padR-34),H-7); }
+  for(let k=0;k<5;k++){ const i=Math.floor((n-1)*k/4); g.fillText(chartAxisLabel(bars[i].t,tf),Math.min(X(i)-14,W-padR-34),H-7); }
   /* a small "reset view" pill once the window has been panned or zoomed away from the live default, so getting back to "now" is never a dead end */
   let resetRect=null;
   if(!chvIsDefault(key,fn)){
@@ -14815,6 +14888,36 @@ function drawChart(cv,rec,tf,ov){
     g.font='10px ui-monospace,Menlo,monospace'; const bw=Math.max(g.measureText(line1).width,g.measureText(line2).width,g.measureText(line3).width)+16;
     g.globalAlpha=.92; g.fillStyle='#0A0F16'; g.fillRect(6,6,bw,48); g.globalAlpha=1;
     g.fillStyle='#8B96A5'; g.fillText(line1,14,18); g.fillStyle=chCol; g.fillText(line2,14,32); g.fillStyle='#8B96A5'; g.fillText(line3,14,46);
+  }
+  if(hasOsc){
+    const oTop=H, rsiPH=64;
+    g.strokeStyle='#1F2937'; g.lineWidth=1; g.beginPath(); g.moveTo(0,oTop+.5); g.lineTo(W-padR,oTop+.5); g.stroke();
+    /* ---- RSI(14): fixed 0-100 scale with 30/50/70 guides ---- */
+    const rTop=oTop+6, rH=rsiPH-14, Yr=v=>rTop+(100-v)/100*rH;
+    g.strokeStyle='#283244'; g.lineWidth=1; g.setLineDash([2,3]);
+    [30,50,70].forEach(lv=>{ g.beginPath(); g.moveTo(0,Yr(lv)); g.lineTo(W-padR,Yr(lv)); g.stroke(); });
+    g.setLineDash([]); g.fillStyle='#8B96A5'; g.font='9px ui-monospace,Menlo,monospace';
+    g.fillText('RSI 14',4,rTop-2); g.fillText('70',W-padR+4,Yr(70)); g.fillText('30',W-padR+4,Yr(30));
+    const rArr=indVis.rsi;
+    if(rArr){
+      g.strokeStyle='#2DD4BF'; g.lineWidth=1.3; g.beginPath(); let st=false;
+      rArr.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y=Yr(Math.max(0,Math.min(100,v))); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y); });
+      g.stroke();
+      const lastR=rArr[rArr.length-1]; if(fin(lastR)){ g.fillStyle='#2DD4BF'; g.fillText(lastR.toFixed(0),W-padR+4,rTop-2); }
+    }
+    /* ---- MACD(12,26,9): line + signal + histogram, zero-centred ---- */
+    const mTop=oTop+rsiPH, macdPH=oscH-rsiPH, mH=macdPH-14, mBase=mTop+6;
+    const mArr=indVis.macd, sArr=indVis.macdSig, hArr=indVis.macdHist;
+    if(mArr){
+      let mx=0; [mArr,sArr,hArr].forEach(arr=>arr&&arr.forEach(v=>{ if(fin(v)) mx=Math.max(mx,Math.abs(v)); }));
+      mx=mx||1; const Ym=v=>mBase+mH/2-(v/mx)*(mH/2-2);
+      g.strokeStyle='#283244'; g.lineWidth=1; g.beginPath(); g.moveTo(0,Ym(0)); g.lineTo(W-padR,Ym(0)); g.stroke();
+      g.fillStyle='#8B96A5'; g.font='9px ui-monospace,Menlo,monospace'; g.fillText('MACD 12,26,9',4,mBase-2);
+      hArr.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y0=Ym(0),y1=Ym(v); g.fillStyle=v>=0?'#10B98199':'#EF444499'; g.fillRect(x-cw*.3,Math.min(y0,y1),Math.max(cw*.6,1),Math.max(Math.abs(y1-y0),1)); });
+      [[mArr,'#60A5FA'],[sArr,'#FBBF24']].forEach(([arr,col])=>{ if(!arr) return; g.strokeStyle=col; g.lineWidth=1.2; g.beginPath(); let st=false;
+        arr.forEach((v,i)=>{ if(!fin(v)) return; const x=X(i),y=Ym(v); if(!st){ g.moveTo(x,y); st=true; } else g.lineTo(x,y); }); g.stroke(); });
+      const lastM=mArr[mArr.length-1]; if(fin(lastM)){ g.fillStyle='#60A5FA'; g.fillText(lastM.toFixed(2),W-padR+4,mBase+8); }
+    }
   }
   cv._geo={key,fn,n,cw,resetRect};
   if(!cv._chWired){ cv._chWired=true; wireChartInteraction(cv); }
@@ -14860,7 +14963,7 @@ function wireChartInteraction(cv){
   cv.addEventListener('touchcancel',()=>{ touches=0; pinch0=0; },{passive:true});
 }
 /* every overlay carries a layer name; the layer chips under the chart switch them on and off */
-const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['trend','Trendlines'],['vp','Volume profile'],['levels','Levels & liquidity']];
+const CHART_LAYERS=[['plan','Entry · SL · TP'],['engine','Engine setup'],['zones','OB · FVG · S/D'],['structure','BOS · CHoCH'],['trend','Trendlines'],['vp','Volume profile'],['levels','Levels & liquidity'],['ema','EMA 20·50·99·200'],['bb','Bollinger Bands'],['osc','RSI · MACD']];
 function chartOverlays(rec,sig){
   const ov=[], ev=rec.ev, dp=ev&&ev.deep, px=rec.last||rec.bars[rec.bars.length-1].c;
   if(dp&&dp.vp){ ov.push({p:dp.vp.poc,c:'#A855F7',t:'POC',dash:[5,4],layer:'vp'},{p:dp.vp.vah,c:'#8B96A5',t:'VAH',dash:[2,4],layer:'vp'},{p:dp.vp.val,c:'#8B96A5',t:'VAL',dash:[2,4],layer:'vp'}); }
@@ -14888,7 +14991,7 @@ function chartOverlays(rec,sig){
 /* ---------------- coin detail sheet ---------------- */
 function openDetail(sym,sigId){
   const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; CHX=null; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
-  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
+  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="30m" class="'+(UI.selTf==='30m'?'on':'')+'">30m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button><button data-v="12h" class="'+(UI.selTf==='12h'?'on':'')+'">12h</button><button data-v="1d" class="'+(UI.selTf==='1d'?'on':'')+'">1D</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
   $('dtLayers').innerHTML=CHART_LAYERS.map(([k,n])=>'<button class="chip'+(UI.layers[k]?' on':'')+'" data-l="'+k+'">'+n+'</button>').join('');
   $('dtLayers').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.l; UI.layers[k]=UI.layers[k]?0:1; b.classList.toggle('on',!!UI.layers[k]); renderDetail(); };
   $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; UI.selTf=(v==='1'||v==='5')?+v:v; CHX=null; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
@@ -15588,7 +15691,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v60.2 · 2026-12-25';
+const APP_BUILD='v60.3 · 2026-12-25';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
