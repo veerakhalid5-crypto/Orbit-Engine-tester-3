@@ -452,6 +452,7 @@ table.t tr:hover td{background:#10151e}
       <button class="tab" data-tab="gain"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg><span class="tl">Gainers</span><span class="ts">GAINERS</span><span class="bd" id="bdGain" hidden></span></button>
       <button class="tab" data-tab="spot"><svg viewBox="0 0 24 24"><path d="M12 3v18M6 8h9a3 3 0 0 1 0 6H8M8 14h8a3 3 0 0 1 0 6H6"/></svg><span class="tl">Spot Outlook</span><span class="ts">SPOT</span></button>
       <button class="tab" data-tab="mkts"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="tl">Markets</span><span class="ts">MARKETS</span></button>
+      <button class="tab" data-tab="scan"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M21 21l-5.2-5.2M7 10h6M10 7v6"/></svg><span class="tl">Scanner</span><span class="ts">SCANNER</span></button>
       <button class="tab" data-tab="bt"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span class="tl">Backtest Lab</span><span class="ts">LAB</span></button>
       <button class="tab" data-tab="perf"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9M15 7h5v5"/></svg><span class="tl">Performance</span><span class="ts">STATS</span></button>
       <button class="tab" data-tab="eng"><svg viewBox="0 0 24 24"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9zM12 11l8-4.5M12 11v9M12 11L4 6.5"/></svg><span class="tl">Engines</span><span class="ts">ENGINES</span></button>
@@ -540,6 +541,14 @@ table.t tr:hover td{background:#10151e}
         <div class="tb"><input class="ctl" id="mSearch" placeholder="Search…" style="width:160px"><div class="seg" id="segM"><button data-v="" class="on">ALL</button><button data-v="F">PERPS</button><button data-v="S">SPOT</button><button data-v="B">BYBIT</button><button data-v="N">NEW</button><button data-v="metal">GOLD·METALS</button><button data-v="energy">OIL·GAS</button><button data-v="equity">STOCKS</button></div>
           <div class="seg" id="segMS"><button data-v="q" class="on">VOLUME</button><button data-v="c">24H %</button><button data-v="o">SCORE</button></div></div>
         <div class="panel"><div class="ph"><h2>ALL MONITORED MARKETS</h2><span class="sub" id="mSub"></span></div><div class="list" id="mList"></div></div>
+      </section>
+      <section id="v-scan" hidden>
+        <div class="warn info" id="scanWarn">Reads the candles and zones the live timeframe scanner has already built for each coin — nothing extra is fetched for this tab. Coverage follows the same priority as the rest of the app (gainers, volume leaders and movers first; see System → Data Health for how many coins are covered right now), and a coin or timeframe simply will not appear until the normal scan has reached it.</div>
+        <div class="tb"><input class="ctl" id="scanSearch" placeholder="Search coin…" style="width:140px">
+          <div class="seg" id="segScanDir"><button data-v="" class="on">ALL</button><button data-v="L">BULLISH</button><button data-v="S">BEARISH</button></div>
+          <div class="seg" id="segScanTf"><button data-v="" class="on">ALL TF</button><button data-v="1m">1M</button><button data-v="3m">3M</button><button data-v="5m">5M</button><button data-v="15m">15M</button><button data-v="30m">30M</button><button data-v="1h">1H</button><button data-v="4h">4H</button><button data-v="12h">12H</button><button data-v="1d">1D</button></div></div>
+        <div class="panel"><div class="ph"><h2>UNMITIGATED ORDER BLOCKS</h2><span class="sub" id="obSub"></span></div><div class="tw" id="obList"></div></div>
+        <div class="panel"><div class="ph"><h2>EMA 99 / 200 CROSSOVERS</h2><span class="sub" id="emaSub"></span></div><div class="tw" id="emaList"></div></div>
       </section>
       <section id="v-bt" hidden>
         <div class="warn info" id="btWarn"></div>
@@ -13257,7 +13266,7 @@ const LS_KEY='orbit17_v1', LS_BT='orbit17_bt1';
 function venueName(v){ return v==='B'?'Bybit USDT perpetual':v==='S'?'Binance spot':'Binance USDT-M perpetual'; }
 function venueTag(v){ return v==='B'?'Bybit F':v==='S'?'Binance spot':'Binance F'; }
 function venueKind(v){ return v==='B'?'Bybit perp':v==='S'?'spot':'perp'; }
-const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1}};
+const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',scanDir:'',scanTf:'',scanQ:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1}};
 let toastN=0, audioCtx=null;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $q=(s,r)=>(r||document).querySelector(s), $$=(s,r)=>[].slice.call((r||document).querySelectorAll(s));
@@ -13835,6 +13844,62 @@ function renderMarkets(){
   list.slice(0,150).forEach(r=>{ const e=r.ev;
     o+='<div class="row" data-sym="'+r.sym+'"><span class="sym"><b>'+esc(symName(r))+'</b><small>'+(r.venue==='F'?'USDT-M perp':r.venue==='B'?'Bybit perp · no taker-flow':'spot')+(r.cat&&r.cat!=='crypto'?' · '+esc(marketTitle(r.base)||CAT_NAME[r.cat]):(r.kind&&r.kind!=='crypto'&&r.kind!=='spot'?' · '+esc(r.kind):''))+'</small></span><span>'+(e?chip(e.up.stage,true)+' '+(e.dn.stage?chip(e.dn.stage,false):''):'<span class="mut mono">'+(r.hist?'—':'loading…')+'</span>')+'</span><span class="mono '+(r.chg24>=0?'up':'dn')+'">'+pc(r.chg24,1)+'</span><span class="mono">'+pf(r.last||(r.bars.length?r.bars[r.bars.length-1].c:0))+'</span><span class="mono hide-m">'+money(r.q24)+'</span><span class="mono hide-m '+(e&&e.M.ret15>=0?'up':'dn')+'">'+(e?pc(e.M.ret15,1):'–')+'</span><span class="hide-m">'+flagsOf(r)+'</span></div>'; });
   setHTML('mList',o);
+}
+
+
+/* ---------------- MARKET SCANNER ---------------- */
+/* Pure read-only aggregation over state the existing per-timeframe scanner already maintains
+   (rec.tfEv[id].deep.rep.F) — no new candle fetching, no new per-candle computation. Coverage
+   therefore matches whatever SET.tfs / priority tier is already active elsewhere in the app. */
+function scanOB(){
+  const rows=[];
+  MK.syms.forEach(rec=>{
+    if(rec.stale||!rec.tfEv) return;
+    Object.keys(rec.tfEv).forEach(id=>{
+      const sc=rec.tfEv[id]; if(!sc||!sc.ok) return;
+      const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F; if(!F||!F.zones) return;
+      const t=rp.t!=null?rp.t:F.n-1;
+      F.zones.forEach(Z=>{
+        if(Z.kind!=='OB'||Z.end!=null) return;
+        rows.push({sym:rec.sym,name:symName(rec),tf:id,dir:Z.dir,top:Z.top,bot:Z.bot,
+          q:Z.q==null?50:Z.q,touches:Z.tb?Z.tb.length:0,age:t-Z.born,px:F.C[t]});
+      });
+    });
+  });
+  return rows;
+}
+function scanEMA(){
+  const rows=[];
+  MK.syms.forEach(rec=>{
+    if(rec.stale||!rec.tfEv) return;
+    Object.keys(rec.tfEv).forEach(id=>{
+      const sc=rec.tfEv[id]; if(!sc||!sc.ok) return;
+      const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F; if(!F||!F.ema99||!F.ema200) return;
+      const t=rp.t!=null?rp.t:F.n-1, a=F.ema99, b=F.ema200;
+      if(!fin(a[t])||!fin(b[t])) return;
+      const sg=k=>fin(a[k])&&fin(b[k])?(a[k]>b[k]?1:a[k]<b[k]?-1:0):0;
+      let k=-1,d=0;
+      for(let j=t;j>=Math.max(1,t-50);j--){ const s0=sg(j-1),s1=sg(j); if(s1!==0&&s0!==0&&s0!==s1){ k=j; d=s1; break; } }
+      if(k<0) return;
+      rows.push({sym:rec.sym,name:symName(rec),tf:id,type:d>0?'GOLDEN':'DEATH',dir:d,
+        age:t-k,px:F.C[t],ema99:a[t],ema200:b[t]});
+    });
+  });
+  return rows;
+}
+function renderScan(){
+  const obAll=scanOB(), emAll=scanEMA();
+  const q=(UI.scanQ||'').trim().toUpperCase(), tf=UI.scanTf||'', dir=UI.scanDir||'';
+  let ob=obAll.filter(r=>(!tf||r.tf===tf)&&(!dir||((dir==='L')===(r.dir>0)))&&(!q||r.sym.indexOf(q)>=0));
+  let em=emAll.filter(r=>(!tf||r.tf===tf)&&(!dir||((dir==='L')===(r.dir>0)))&&(!q||r.sym.indexOf(q)>=0));
+  ob.sort((a,b)=>b.q-a.q||a.age-b.age);
+  em.sort((a,b)=>a.age-b.age);
+  $('obSub').textContent=ob.length+' unmitigated order block'+(ob.length===1?'':'s');
+  setHTML('obList','<table class="t"><tr><th>COIN</th><th>TF</th><th>DIRECTION</th><th>ZONE</th><th>PRICE NOW</th><th>QUALITY</th><th>MITIGATION STATUS</th><th>AGE</th></tr>'+
+    (ob.length?ob.slice(0,300).map(r=>'<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+(r.dir>0?'BULLISH OB':'BEARISH OB')+'</td><td class="mono">'+pf(r.bot)+' – '+pf(r.top)+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+r.q+'</td><td>'+(r.touches===0?'<span class="up">Untested</span>':'<span class="mut">Tested ×'+r.touches+' · still unmitigated</span>')+'</td><td class="mut">'+r.age+' candles</td></tr>').join(''):'<tr><td colspan="8" class="mut">No unmitigated order blocks match this filter right now.</td></tr>')+'</table>');
+  $('emaSub').textContent=em.length+' active crossover'+(em.length===1?'':'s');
+  setHTML('emaList','<table class="t"><tr><th>COIN</th><th>TF</th><th>CROSSOVER</th><th>PRICE NOW</th><th>EMA 99</th><th>EMA 200</th><th>STATUS</th></tr>'+
+    (em.length?em.slice(0,300).map(r=>'<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+(r.type==='GOLDEN'?'▲ GOLDEN CROSS':'▼ DEATH CROSS')+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+pf(r.ema99)+'</td><td class="mono">'+pf(r.ema200)+'</td><td class="mut">'+(r.age===0?'on the latest candle':r.age+' candle'+(r.age===1?'':'s')+' ago')+'</td></tr>').join(''):'<tr><td colspan="7" class="mut">No active EMA 99/200 crossover matches this filter right now.</td></tr>')+'</table>');
 }
 
 
@@ -14549,6 +14614,52 @@ function runSelfTest(){
     let noThrow=true,sample=null;
     try{ sample=F.lines[0]?F.tlClassify(F.lines[0],F.n-1):'(no lines detected on this synthetic tape — wiring still reachable)'; }catch(e){ noThrow=false; sample='threw: '+e.message; }
     return {ok:wired&&idsOk&&noThrow,detail:'wired '+wired+' · every line has an id '+idsOk+' · callable without throwing '+noThrow+' · '+(typeof sample==='string'?sample:JSON.stringify(sample))};
+  });
+  T('Market Scanner: unmitigated order blocks are read from the existing per-timeframe scan state; mitigated zones, wrong zone kinds and a missing quality score are all handled correctly (2026-12-25 addition)',()=>{
+    const key='SELFTEST_SCANUSDT';
+    try{
+      const n=40;
+      const F={ zones:[
+        {kind:'OB',dir:1,top:105,bot:100,born:5,end:null,tb:[1,2],q:72},   // unmitigated bullish OB, 2 touches
+        {kind:'OB',dir:-1,top:120,bot:115,born:3,end:20,tb:[]},            // mitigated -> must be excluded
+        {kind:'FVG',dir:1,top:50,bot:48,born:2,end:null,tb:[]},            // wrong kind -> must be excluded
+        {kind:'OB',dir:-1,top:130,bot:125,born:35,end:null,tb:[],q:null}   // unmitigated, no q set -> defaults to 50
+      ], ema99:new Array(n).fill(100), ema200:new Array(n).fill(100), C:new Array(n).fill(101), n };
+      MK.syms.set(key,{sym:key,base:'SELFTEST',stale:false,tfEv:{'5m':{ok:true,deep:{rep:{F,t:n-1}}}}});
+      const rows=scanOB().filter(r=>r.sym===key);
+      const r1=rows.find(r=>r.top===105), r2=rows.find(r=>r.top===130);
+      return {ok:rows.length===2&&!!r1&&r1.dir===1&&r1.q===72&&r1.touches===2&&!!r2&&r2.q===50,
+        detail:rows.length+' row(s) found (want 2) · q='+(r1&&r1.q)+'/'+(r2&&r2.q)+' (want 72/50)'};
+    } finally { MK.syms.delete(key); }
+  });
+  T('Market Scanner: EMA 99/200 golden and death crossovers are found at the correct bar with the right age and direction; stale coins are skipped (2026-12-25 addition)',()=>{
+    const keyG='SELFTEST_GOLDUSDT', keyD='SELFTEST_DEATHUSDT', keyS='SELFTEST_STALEUSDT';
+    try{
+      const n=60, mkF=(flipAt,upAfter)=>{ const a=new Array(n),b=new Array(n).fill(100); for(let i=0;i<n;i++) a[i]=i<flipAt?(upAfter?90:110):(upAfter?110:90); return {ema99:a,ema200:b,C:new Array(n).fill(101),n}; };
+      const Fg=mkF(30,true), Fd=mkF(20,false);
+      MK.syms.set(keyG,{sym:keyG,base:'GOLD',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fg,t:n-1}}}}});
+      MK.syms.set(keyD,{sym:keyD,base:'DEATH',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fd,t:n-1}}}}});
+      MK.syms.set(keyS,{sym:keyS,base:'STALE',stale:true,tfEv:{'1h':{ok:true,deep:{rep:{F:Fg,t:n-1}}}}});
+      const rows=scanEMA(), g=rows.find(r=>r.sym===keyG), d=rows.find(r=>r.sym===keyD), s=rows.find(r=>r.sym===keyS);
+      return {ok:!!g&&g.type==='GOLDEN'&&g.dir===1&&g.age===(n-1-30)&&!!d&&d.type==='DEATH'&&d.dir===-1&&d.age===(n-1-20)&&!s,
+        detail:'golden age '+(g&&g.age)+' (want '+(n-1-30)+') · death age '+(d&&d.age)+' (want '+(n-1-20)+') · stale coin excluded '+!s};
+    } finally { MK.syms.delete(keyG); MK.syms.delete(keyD); MK.syms.delete(keyS); }
+  });
+  T('Market Scanner: the Scanner tab renders both tables from live scan state and its direction/timeframe/search filters narrow results without throwing (2026-12-25 addition)',()=>{
+    const key='RENDERTESTUSDT';
+    const savedQ=UI.scanQ, savedTf=UI.scanTf, savedDir=UI.scanDir;
+    try{
+      const n=40, F={ zones:[{kind:'OB',dir:1,top:10,bot:9,born:2,end:null,tb:[],q:66}], ema99:new Array(n).fill(100), ema200:new Array(n).fill(100), C:new Array(n).fill(9.5), n };
+      MK.syms.set(key,{sym:key,base:'RENDERTEST',stale:false,tfEv:{'15m':{ok:true,deep:{rep:{F,t:n-1}}}}});
+      UI.scanQ='RENDERTEST'; UI.scanTf=''; UI.scanDir='';
+      renderScan();
+      const hit=$('obList').innerHTML;
+      UI.scanTf='4h';
+      renderScan();
+      const miss=$('obList').innerHTML;
+      return {ok:hit.includes('RENDERTEST')&&hit.includes('66')&&miss.includes('No unmitigated order blocks'),
+        detail:'matching filter renders the row '+hit.includes('RENDERTEST')+' · non-matching timeframe shows the empty state '+miss.includes('No unmitigated')};
+    } finally { MK.syms.delete(key); UI.scanQ=savedQ; UI.scanTf=savedTf; UI.scanDir=savedDir; renderScan(); }
   });
   return out;
 }
@@ -15353,7 +15464,7 @@ async function runBacktestUI(){
 }
 
 /* ---------------- status · header · ticker · frame loop ---------------- */
-const TITLES={sigs:'LIVE SIGNALS',radar:'RADAR',opps:'OPPORTUNITIES',learn:'SELF-LEARNING',gain:'GAINERS',spot:'SPOT OUTLOOK',mkts:'MARKETS',bt:'BACKTEST LAB',perf:'PERFORMANCE',eng:'ENGINES',sys:'SYSTEM'};
+const TITLES={sigs:'LIVE SIGNALS',radar:'RADAR',opps:'OPPORTUNITIES',learn:'SELF-LEARNING',gain:'GAINERS',spot:'SPOT OUTLOOK',mkts:'MARKETS',scan:'MARKET SCANNER',bt:'BACKTEST LAB',perf:'PERFORMANCE',eng:'ENGINES',sys:'SYSTEM'};
 function renderStatus(){
   const h=MK.hydrate, hyd=recs().filter(r=>r.hist).length, tot=MK.syms.size; let txt, cls;
   if(!MK.syms.size){ txt='CONNECTING'; cls=''; }
@@ -15393,6 +15504,7 @@ function renderCurrent(tickN){
   else if(tab==='opps'&&tickN%2===0) renderOpps();
   else if(tab==='gain'&&tickN%3===0) renderGainers();
   else if(tab==='mkts'&&tickN%3===0) renderMarkets();
+  else if(tab==='scan'&&tickN%3===0) renderScan();
   else if(tab==='learn'&&tickN%4===0) renderLearn();                      /* 2026-12-16: this tab was only ever painted once, on the tap that opened it (showTab) or after pressing "Learn now" — left open, it never refreshed, so a learning cycle that genuinely ran in the background (every ~12h, or its running counters ticking up every second) never showed. Now it repaints like every other live tab. */
   else if(tab==='spot'){ renderSpot(); spotLiveTick(); }
   else if(tab==='sys'&&tickN%2===0) renderSystem();
@@ -15430,7 +15542,7 @@ function showTab(t){
   if(t==='spot'&&applySpotTab()) t='radar'; else applySpotTab();
   if(t==='sigs'&&UI.tab!=='sigs'){ const sh=$('sigActive'); if(sh){ sh.__h=null; sh.innerHTML=''; } }   /* coming back to the tab: the cards slide in again, one after the other */
   UI.tab=t; $('viewTitle').textContent=TITLES[t]||''; Object.keys(TITLES).forEach(x=>{ const e=$('v-'+x); if(e) e.hidden=(x!==t); }); $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
-  if(t==='sigs') renderSignals(); if(t==='radar'){ renderMood(); renderLive(); renderNine(); } if(t==='opps') renderOpps(); if(t==='learn') renderLearn(); if(t==='gain') renderGainers(); if(t==='spot') renderSpot(true); if(t==='mkts') renderMarkets(); if(t==='bt') renderBT(); if(t==='perf') renderPerf(); if(t==='eng') renderEngines(); if(t==='sys'){ renderSystem(); renderCoverage(); }
+  if(t==='sigs') renderSignals(); if(t==='radar'){ renderMood(); renderLive(); renderNine(); } if(t==='opps') renderOpps(); if(t==='learn') renderLearn(); if(t==='gain') renderGainers(); if(t==='spot') renderSpot(true); if(t==='mkts') renderMarkets(); if(t==='scan') renderScan(); if(t==='bt') renderBT(); if(t==='perf') renderPerf(); if(t==='eng') renderEngines(); if(t==='sys'){ renderSystem(); renderCoverage(); }
   window.scrollTo(0,0);
 }
 function seg(id,fn){ const el=$(id); el.onclick=e=>{ const b=e.target.closest('button'); if(!b) return; $$('button',el).forEach(x=>x.classList.toggle('on',x===b)); fn(b.dataset.v); }; }
@@ -15451,6 +15563,7 @@ function bind(){ fillEngineFilter();
   seg('segDir',v=>{ UI.dir=v; renderOpps(); }); seg('segStage',v=>{ UI.stage=+v; renderOpps(); });
   $('qSearch').oninput=e=>{ UI.q=e.target.value; renderOpps(); }; $('selVenue').onchange=e=>{ UI.venue=e.target.value; renderOpps(); }; $('selTier').onchange=e=>{ UI.tier=e.target.value; renderOpps(); };
   $('mSearch').oninput=e=>{ UI.mq=e.target.value; renderMarkets(); }; seg('segM',v=>{ UI.mf=v; renderMarkets(); }); seg('segMS',v=>{ UI.ms=v; renderMarkets(); });
+  $('scanSearch').oninput=e=>{ UI.scanQ=e.target.value; renderScan(); }; seg('segScanDir',v=>{ UI.scanDir=v; renderScan(); }); seg('segScanTf',v=>{ UI.scanTf=v; renderScan(); });
   $('fSearch').oninput=e=>{ UI.fq=e.target.value; renderSignals(); }; [['fDir','fdir'],['fCls','fcls'],['fGrade','fgrade'],['fHtf','fhtf'],['fStory','fstory'],['fConv','fconv'],['fEng','feng'],['fTf','ftf'],['fVenue','fvenue'],['fSort','fsort']].forEach(([id,k])=>{ $(id).onchange=e=>{ UI[k]=e.target.value; renderSignals(); }; });
   $('stRun').onclick=renderSelfTest;
   document.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.tagName==='DETAILS'&&d.dataset&&d.dataset.k) UI.open[d.dataset.k]=d.open; },true);
@@ -15475,7 +15588,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v60.1 · 2026-12-24';
+const APP_BUILD='v60.2 · 2026-12-25';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
