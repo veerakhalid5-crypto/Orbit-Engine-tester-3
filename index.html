@@ -132,6 +132,10 @@ canvas{width:100%;display:block;background:#0A0F16;border:1px solid var(--line);
 .layer-bar{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .layer-bar .chip{background:var(--panel);border:1px solid var(--line);color:var(--muted);border-radius:99px;padding:5px 11px;font:700 10.5px var(--mono);cursor:pointer;transition:background .2s,border-color .2s,color .2s}
 .layer-bar .chip.on{color:var(--text);border-color:#4a4fb8;background:linear-gradient(135deg,#171c40,#221a45);box-shadow:0 0 10px #6366F126}
+.chart-tools{display:flex;justify-content:flex-end;margin-top:6px}
+#dtFull.on{color:var(--text);border-color:#4a4fb8;background:linear-gradient(135deg,#171c40,#221a45);box-shadow:0 0 10px #6366F126}
+body.chart-full-mode #dtBody{display:none}
+body.chart-full-mode .sheet .in{max-width:none}
 #radarEng .row{grid-template-columns:1.1fr 1.4fr .9fr .8fr 1.6fr}
 #radarEng .lc-pill.ready::before{background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse 1.4s ease-in-out infinite}
 @media(max-width:760px){#radarEng .row{grid-template-columns:1.2fr 1.3fr 1fr}}
@@ -4559,7 +4563,7 @@ function liqPrice(entry,dir,lev){ return entry*(1-dir*(1/lev-.005)); }
 function makePlan(dir,bars,L,M,atr5,levels,swing,ov,hunt){
   const px=bars[L].c; let lowLo=Infinity,highHi=-Infinity;
   for(let i=L-7;i<=L;i++){ lowLo=Math.min(lowLo,bars[i].l); highHi=Math.max(highHi,bars[i].h); }
-  const a=Math.max(atr5||0,px*M.s1/100*Math.sqrt(5)*1.1);
+  const a=Math.max(atr5||0,px*M.s1/100*Math.sqrt(5)*1.1,1e-9);  /* defensive floor only: both real terms are already >0 for any live, correctly-configured market — this just stops a theoretical divide-by-zero in R:R math if one ever somehow reached exactly 0 */
   /* stop: beyond the last 8 minutes' extreme; a 5-minute swing point is used instead when it is a logical, reachable level */
   const sw=swing&&(dir>0?swing.low:swing.high), useSw=sw!=null&&Math.abs(px-sw)<=3.5*a;
   let sl=dir>0?Math.min(lowLo,useSw?sw:Infinity)-.25*a:Math.max(highHi,useSw?sw:-Infinity)+.25*a;
@@ -13266,7 +13270,7 @@ const LS_KEY='orbit17_v1', LS_BT='orbit17_bt1';
 function venueName(v){ return v==='B'?'Bybit USDT perpetual':v==='S'?'Binance spot':'Binance USDT-M perpetual'; }
 function venueTag(v){ return v==='B'?'Bybit F':v==='S'?'Binance spot':'Binance F'; }
 function venueKind(v){ return v==='B'?'Bybit perp':v==='S'?'spot':'perp'; }
-const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',scanDir:'',scanTf:'',scanQ:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1,ema:0,bb:0,osc:0}};
+const UI={cardMax:60,fcat:'',fcls:'',tab:'sigs',dir:'L',stage:1,venue:'',tier:'',q:'',live:'live',pd:'all',mq:'',mf:'',ms:'q',sel:null,selTf:1,fq:'',fdir:'',fgrade:'',fhtf:'',fconv:'',feng:'',ftf:'',fvenue:'',fsort:'t',gdir:'',gconf:1,gst:'act',gq:'',scanDir:'',scanTf:'',scanQ:'',arrived:{},layers:{plan:1,engine:1,vp:1,levels:1,zones:1,structure:1,trend:1,ema:0,bb:0,osc:0},chartFull:0};
 let toastN=0, audioCtx=null;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $q=(s,r)=>(r||document).querySelector(s), $$=(s,r)=>[].slice.call((r||document).querySelectorAll(s));
@@ -14748,6 +14752,29 @@ function runSelfTest(){
     return {ok:timeLabelsSame&&dateLabelsDiffer&&intradayUnchanged,
       detail:'same time-of-day every day, the bug this fixes: '+timeLabelsSame+' · 1D labels now differ day to day: '+dateLabelsDiffer+' · intraday timeframes left unchanged: '+intradayUnchanged};
   });
+  T('Full-screen chart: drawChart() gives the canvas far more height when UI.chartFull is on (measured from the canvas\'s real position, not a fixed constant), and leaves the normal width-based cap byte-identical when it is off (2026-12-26 addition)',()=>{
+    const key='SELFTEST_FULLSCRUSDT', savedLayers=Object.assign({},UI.layers), savedFull=UI.chartFull;
+    try{
+      const n=260, bars=[]; for(let i=0;i<n;i++){ const c=100+Math.sin(i/13)*8+i*0.05; bars.push({t:Math.floor(Date.now()/1000)-(n-i)*60,o:c,h:c+1,l:c-1,c,q:10}); }
+      const rec={sym:key,base:'SELFTEST',bars,stale:false,venue:'F',last:bars[bars.length-1].c};
+      MK.syms.set(key,rec);
+      const cv=document.createElement('canvas'); document.body.appendChild(cv); cv.style.width='400px';
+      cv.style.position='fixed'; cv.style.top='0px';  // in the real app the chart sits inside #sheet, a position:fixed;inset:0 overlay, so its top is always near the viewport's own top regardless of page length — pin the test canvas the same way instead of letting it land wherever document.body's real (much longer) content happens to push it
+      UI.chartFull=0; Object.assign(UI.layers,{ema:0,bb:0,osc:0}); const rNormal=drawChart(cv,rec,1,[]), hNormal=parseInt(cv.style.height);
+      UI.chartFull=1; const rFull=drawChart(cv,rec,1,[]), hFull=parseInt(cv.style.height);
+      UI.chartFull=0; const rBack=drawChart(cv,rec,1,[]), hBack=parseInt(cv.style.height);
+      cv.remove();
+      return {ok:rNormal===null&&rFull===null&&rBack===null&&hNormal>=250&&hNormal<=400&&hFull>hNormal&&hBack===hNormal,
+        detail:'normal='+hNormal+'px (want 250-400) · full='+hFull+'px (want > normal) · back to normal='+hBack+'px (want ='+hNormal+')'};
+    } finally { MK.syms.delete(key); Object.assign(UI.layers,savedLayers); UI.chartFull=savedFull; }
+  });
+  T('Risk-plan ATR floor: makePlan() never lets its ATR proxy (or the risk derived from it) reach exactly 0, even in a contrived zero-range/zero-config market — so R:R math can never divide by zero or go infinite (2026-12-26 addition)',()=>{
+    const n=20, bars=[]; for(let i=0;i<n;i++) bars.push({t:i*60,o:100,h:100,l:100,c:100}); // perfectly flat: zero real range on purpose
+    let threw=false, r=null;
+    try{ r=makePlan(1,bars,10,{s1:0},0,[],null,null,null); } catch(e){ threw=true; } // atr5=0 and M.s1=0: the only way both floor terms can be 0
+    const ok=!threw&&r&&r.atr>0&&isFinite(r.atr)&&isFinite(r.risk)&&r.risk>0&&isFinite(r.riskPct);
+    return {ok,detail:'threw='+threw+' atr='+(r&&r.atr)+' risk='+(r&&r.risk)+' riskPct='+(r&&r.riskPct)};
+  });
   return out;
 }
 function renderSelfTest(){
@@ -14866,7 +14893,9 @@ function chartInd(full){
 }
 function drawChart(cv,rec,tf,ov){
   if(!cv||!rec||!rec.bars.length) return 'noData'; ov=(ov||[]).filter(o=>UI.layers[o.layer||'plan']);
-  const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600, H=Math.round(Math.min(400,Math.max(250,W*.52)));
+  const dpr=window.devicePixelRatio||1, W=cv.clientWidth||600;
+  /* full-screen mode: fill the remaining viewport below the canvas's own position instead of the normal width-based cap; measured live so it's correct in both portrait and landscape and needs no device-specific constant. Default (off) path is byte-identical to before. */
+  const H=UI.chartFull?Math.max(250,Math.round((window.innerHeight||800)-cv.getBoundingClientRect().top-90)):Math.round(Math.min(400,Math.max(250,W*.52)));
   const hasOsc=!!UI.layers.osc, oscH=hasOsc?128:0, totalH=H+oscH;                /* osc adds its own strip below — the price/volume pane above (H) stays pixel-identical either way */
   cv.style.height=totalH+'px'; cv.width=Math.round(W*dpr); cv.height=Math.round(totalH*dpr); const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
   let full=chartBarsFor(rec,tf);
@@ -15041,13 +15070,14 @@ function chartOverlays(rec,sig){
 /* ---------------- coin detail sheet ---------------- */
 function openDetail(sym,sigId){
   const r=MK.syms.get(sym); if(!r) return; UI.sel=sym; UI.selSig=sigId||null; MK.sel=sym; CHX=null; const sh=$('sheet'); sh.classList.add('on'); document.body.style.overflow='hidden';
-  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="30m" class="'+(UI.selTf==='30m'?'on':'')+'">30m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button><button data-v="12h" class="'+(UI.selTf==='12h'?'on':'')+'">12h</button><button data-v="1d" class="'+(UI.selTf==='1d'?'on':'')+'">1D</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
+  $('sheetIn').innerHTML='<div class="hd"><button class="btn" id="dtClose">← Back</button><div style="flex:1"><b style="font-size:19px" id="dtName"></b> <span class="mono" id="dtPx"></span><div class="mut mono" style="font-size:11px" id="dtSub"></div></div><div class="seg" id="segTf"><button data-v="1" class="'+(UI.selTf===1?'on':'')+'">1m</button><button data-v="3m" class="'+(UI.selTf==='3m'?'on':'')+'">3m</button><button data-v="5" class="'+(UI.selTf===5?'on':'')+'">5m</button><button data-v="15m" class="'+(UI.selTf==='15m'?'on':'')+'">15m</button><button data-v="30m" class="'+(UI.selTf==='30m'?'on':'')+'">30m</button><button data-v="1h" class="'+(UI.selTf==='1h'?'on':'')+'">1h</button><button data-v="4h" class="'+(UI.selTf==='4h'?'on':'')+'">4h</button><button data-v="12h" class="'+(UI.selTf==='12h'?'on':'')+'">12h</button><button data-v="1d" class="'+(UI.selTf==='1d'?'on':'')+'">1D</button></div></div><canvas id="dtCv"></canvas><div class="note" id="dtCvNote" style="display:none;margin-top:6px"></div><div class="chart-tools"><button class="btn sm'+(UI.chartFull?' on':'')+'" id="dtFull" title="Full-screen chart">⛶ '+(UI.chartFull?'Exit full screen':'Full screen')+'</button></div><div class="layer-bar" id="dtLayers"></div><div id="dtBody" style="margin-top:14px"></div>';
   $('dtLayers').innerHTML=CHART_LAYERS.map(([k,n])=>'<button class="chip'+(UI.layers[k]?' on':'')+'" data-l="'+k+'">'+n+'</button>').join('');
   $('dtLayers').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; const k=b.dataset.l; UI.layers[k]=UI.layers[k]?0:1; b.classList.toggle('on',!!UI.layers[k]); renderDetail(); };
+  $('dtFull').onclick=()=>{ UI.chartFull=UI.chartFull?0:1; document.body.classList.toggle('chart-full-mode',!!UI.chartFull); const b=$('dtFull'); if(b){ b.classList.toggle('on',!!UI.chartFull); b.innerHTML='⛶ '+(UI.chartFull?'Exit full screen':'Full screen'); } renderDetail(); };
   $('dtClose').onclick=closeDetail; $$('#segTf button').forEach(b=>b.onclick=()=>{ const v=b.dataset.v; UI.selTf=(v==='1'||v==='5')?+v:v; CHX=null; $$('#segTf button').forEach(x=>x.classList.toggle('on',x===b)); renderDetail(); });
   r.deepWanted=true; renderDetail(); deepTick();
 }
-function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; CHX=null; $('sheet').classList.remove('on'); document.body.style.overflow=''; }
+function closeDetail(){ UI.sel=null; UI.selSig=null; MK.sel=null; CHX=null; UI.chartFull=0; document.body.classList.remove('chart-full-mode'); $('sheet').classList.remove('on'); document.body.style.overflow=''; }
 function famBlock(sc,L){
   const keys=Object.keys(sc.fam); return '<div class="fam">'+keys.map(k=>{ const f=sc.fam[k]; return '<span class="n">'+esc(FAM_NAME[k])+(f.known?'':' <span class="mut">(not measured)</span>')+'</span><div class="bar '+(L?'':'dnb')+'" style="margin:0;opacity:'+(f.known?1:.35)+'"><i style="width:'+Math.round(f.s*100)+'%"></i></div><small>'+esc(sc.ev[k])+'</small>'; }).join('')+'</div>';
 }
@@ -15741,7 +15771,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v60.4 · 2026-12-26';
+const APP_BUILD='v60.5 · 2026-12-26';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
