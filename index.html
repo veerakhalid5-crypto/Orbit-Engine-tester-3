@@ -13853,6 +13853,21 @@ function renderMarkets(){
 /* Pure read-only aggregation over state the existing per-timeframe scanner already maintains
    (rec.tfEv[id].deep.rep.F) — no new candle fetching, no new per-candle computation. Coverage
    therefore matches whatever SET.tfs / priority tier is already active elsewhere in the app. */
+/* a block price has already re-entered (Z.tb.length>0) is no longer "pure", even though the engine's own
+   Z.end (full close-through mitigation) hasn't fired yet — a wick/close re-entry still counts as a touch.
+   This also covers "never used as support/resistance": any reaction off the zone shows up as a touch too. */
+function obIsPure(Z){ return Z.kind==='OB'&&Z.end==null&&(!Z.tb||Z.tb.length===0); }
+/* best-effort "is the liquidity near this zone already gone" check: reuses the engine's own existing
+   sweep ledger (F.sweepAt, the same per-bar sweep-event list several of the engine's own entry/target
+   engines already walk) rather than inventing new sweep detection — just walks it forward from the
+   zone's birth instead of backward from it. A sweep (either direction) whose price level sits within
+   ~0.6 ATR of the zone's own range, after the zone formed, counts as "nearby liquidity already taken". */
+function obSweptSince(F,Z,t,a){
+  if(!F.sweepAt||!fin(a)||a<=0) return false;
+  const buf=.6*a;
+  for(let j=Z.born+1;j<=t;j++){ const e=F.sweepAt[j]; if(e&&fin(e.lvl)&&e.lvl>=Z.bot-buf&&e.lvl<=Z.top+buf) return true; }
+  return false;
+}
 function scanOB(){
   const rows=[];
   MK.syms.forEach(rec=>{
@@ -13860,16 +13875,18 @@ function scanOB(){
     Object.keys(rec.tfEv).forEach(id=>{
       const sc=rec.tfEv[id]; if(!sc||!sc.ok) return;
       const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F; if(!F||!F.zones) return;
-      const t=rp.t!=null?rp.t:F.n-1;
+      const t=rp.t!=null?rp.t:F.n-1, a=F.atr&&F.atr[t];
       F.zones.forEach(Z=>{
-        if(Z.kind!=='OB'||Z.end!=null) return;
+        if(!obIsPure(Z)) return;
+        if(obSweptSince(F,Z,t,a)) return;
         rows.push({sym:rec.sym,name:symName(rec),tf:id,dir:Z.dir,top:Z.top,bot:Z.bot,
-          q:Z.q==null?50:Z.q,touches:Z.tb?Z.tb.length:0,age:t-Z.born,px:F.C[t]});
+          q:Z.q==null?50:Z.q,age:t-Z.born,px:F.C[t]});
       });
     });
   });
   return rows;
 }
+const EMA_FRESH_BARS=4;    /* a confirmed cross stops being reported once this many closed candles have passed — matches the engine's own dEmaCross (E69) freshness convention, so "recent" means the same thing here as it does to the rest of the app */
 function scanEMA(){
   const rows=[];
   MK.syms.forEach(rec=>{
@@ -13877,14 +13894,27 @@ function scanEMA(){
     Object.keys(rec.tfEv).forEach(id=>{
       const sc=rec.tfEv[id]; if(!sc||!sc.ok) return;
       const rp=sc.deep&&sc.deep.rep, F=rp&&rp.F; if(!F||!F.ema99||!F.ema200) return;
-      const t=rp.t!=null?rp.t:F.n-1, a=F.ema99, b=F.ema200;
+      const t=rp.t!=null?rp.t:F.n-1, a=F.ema99, b=F.ema200, atr=F.atr;
       if(!fin(a[t])||!fin(b[t])) return;
       const sg=k=>fin(a[k])&&fin(b[k])?(a[k]>b[k]?1:a[k]<b[k]?-1:0):0;
       let k=-1,d=0;
       for(let j=t;j>=Math.max(1,t-50);j--){ const s0=sg(j-1),s1=sg(j); if(s1!==0&&s0!==0&&s0!==s1){ k=j; d=s1; break; } }
-      if(k<0) return;
-      rows.push({sym:rec.sym,name:symName(rec),tf:id,type:d>0?'GOLDEN':'DEATH',dir:d,
-        age:t-k,px:F.C[t],ema99:a[t],ema200:b[t]});
+      if(k>=0&&t-k<=EMA_FRESH_BARS){                                       /* B/C: confirmed, and still fresh */
+        rows.push({sym:rec.sym,name:symName(rec),tf:id,stage:'confirmed',type:d>0?'GOLDEN':'DEATH',dir:d,
+          age:t-k,px:F.C[t],ema99:a[t],ema200:b[t]});
+        return;
+      }
+      const sNow=sg(t); if(sNow===0) return;
+      const sPrev=sg(Math.max(0,t-9)); if(sPrev!==sNow) return;            /* crossed at some point in the last ~9 bars: either already reported above as fresh, or stale — never "approaching" */
+      if(!fin(atr&&atr[t])||atr[t]<=0) return;
+      const gap=j=>fin(a[j])&&fin(b[j])?Math.abs(a[j]-b[j])/atr[t]:NaN;
+      const g0=gap(t), g2=gap(Math.max(0,t-2)), g5=gap(Math.max(0,t-5));
+      if(!fin(g0)||!fin(g2)||!fin(g5)) return;
+      if(g0<1.0&&g0<g2&&g0<g5*0.75){                                       /* A: genuinely narrowing (not just "close") on two separate checkpoints, and now within 1 ATR */
+        const willBe=-sNow;                                                 /* the sign the pair is converging TOWARD, i.e. which cross is approaching — not sNow, which is the (still current, not-yet-crossed) sign */
+        rows.push({sym:rec.sym,name:symName(rec),tf:id,stage:'approaching',type:willBe>0?'GOLDEN':'DEATH',dir:willBe,
+          age:0,px:F.C[t],ema99:a[t],ema200:b[t],gap:g0});
+      }
     });
   });
   return rows;
@@ -13895,13 +13925,19 @@ function renderScan(){
   let ob=obAll.filter(r=>(!tf||r.tf===tf)&&(!dir||((dir==='L')===(r.dir>0)))&&(!q||r.sym.indexOf(q)>=0));
   let em=emAll.filter(r=>(!tf||r.tf===tf)&&(!dir||((dir==='L')===(r.dir>0)))&&(!q||r.sym.indexOf(q)>=0));
   ob.sort((a,b)=>b.q-a.q||a.age-b.age);
-  em.sort((a,b)=>a.age-b.age);
-  $('obSub').textContent=ob.length+' unmitigated order block'+(ob.length===1?'':'s');
-  setHTML('obList','<table class="t"><tr><th>COIN</th><th>TF</th><th>DIRECTION</th><th>ZONE</th><th>PRICE NOW</th><th>QUALITY</th><th>MITIGATION STATUS</th><th>AGE</th></tr>'+
-    (ob.length?ob.slice(0,300).map(r=>'<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+(r.dir>0?'BULLISH OB':'BEARISH OB')+'</td><td class="mono">'+pf(r.bot)+' – '+pf(r.top)+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+r.q+'</td><td>'+(r.touches===0?'<span class="up">Untested</span>':'<span class="mut">Tested ×'+r.touches+' · still unmitigated</span>')+'</td><td class="mut">'+r.age+' candles</td></tr>').join(''):'<tr><td colspan="8" class="mut">No unmitigated order blocks match this filter right now.</td></tr>')+'</table>');
-  $('emaSub').textContent=em.length+' active crossover'+(em.length===1?'':'s');
+  em.sort((a,b)=>{ const pa=a.stage==='confirmed'?0:1, pb=b.stage==='confirmed'?0:1; if(pa!==pb) return pa-pb; return pa===0?a.age-b.age:a.gap-b.gap; });
+  $('obSub').textContent=ob.length+' pure unmitigated order block'+(ob.length===1?'':'s');
+  setHTML('obList','<table class="t"><tr><th>COIN</th><th>TF</th><th>DIRECTION</th><th>ZONE</th><th>PRICE NOW</th><th>QUALITY</th><th>STATUS</th><th>AGE</th></tr>'+
+    (ob.length?ob.slice(0,300).map(r=>'<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+(r.dir>0?'BULLISH OB':'BEARISH OB')+'</td><td class="mono">'+pf(r.bot)+' – '+pf(r.top)+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+r.q+'</td><td><span class="up">Pure · untouched</span></td><td class="mut">'+r.age+' candles</td></tr>').join(''):'<tr><td colspan="8" class="mut">No pure unmitigated order blocks match this filter right now.</td></tr>')+'</table>');
+  const confN=em.filter(r=>r.stage==='confirmed').length, apprN=em.length-confN;
+  $('emaSub').textContent=confN+' confirmed · '+apprN+' approaching';
   setHTML('emaList','<table class="t"><tr><th>COIN</th><th>TF</th><th>CROSSOVER</th><th>PRICE NOW</th><th>EMA 99</th><th>EMA 200</th><th>STATUS</th></tr>'+
-    (em.length?em.slice(0,300).map(r=>'<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+(r.type==='GOLDEN'?'▲ GOLDEN CROSS':'▼ DEATH CROSS')+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+pf(r.ema99)+'</td><td class="mono">'+pf(r.ema200)+'</td><td class="mut">'+(r.age===0?'on the latest candle':r.age+' candle'+(r.age===1?'':'s')+' ago')+'</td></tr>').join(''):'<tr><td colspan="7" class="mut">No active EMA 99/200 crossover matches this filter right now.</td></tr>')+'</table>');
+    (em.length?em.slice(0,300).map(r=>{
+      const isAppr=r.stage==='approaching';
+      const label=isAppr?(r.dir>0?'⚠ APPROACHING GOLDEN CROSS':'⚠ APPROACHING DEATH CROSS'):(r.dir>0?'▲ GOLDEN CROSS':'▼ DEATH CROSS');
+      const status=isAppr?('gap '+r.gap.toFixed(2)+' ATR · narrowing'):(r.age===0?'on the latest candle':r.age+' candle'+(r.age===1?'':'s')+' ago');
+      return '<tr><td><b>'+esc(r.name)+'</b></td><td class="mono">'+r.tf+'</td><td class="'+(r.dir>0?'up':'dn')+'">'+label+'</td><td class="mono">'+pf(r.px)+'</td><td class="mono">'+pf(r.ema99)+'</td><td class="mono">'+pf(r.ema200)+'</td><td class="mut">'+status+'</td></tr>';
+    }).join(''):'<tr><td colspan="7" class="mut">No confirmed or approaching EMA 99/200 crossover matches this filter right now.</td></tr>')+'</table>');
 }
 
 
@@ -14617,35 +14653,49 @@ function runSelfTest(){
     try{ sample=F.lines[0]?F.tlClassify(F.lines[0],F.n-1):'(no lines detected on this synthetic tape — wiring still reachable)'; }catch(e){ noThrow=false; sample='threw: '+e.message; }
     return {ok:wired&&idsOk&&noThrow,detail:'wired '+wired+' · every line has an id '+idsOk+' · callable without throwing '+noThrow+' · '+(typeof sample==='string'?sample:JSON.stringify(sample))};
   });
-  T('Market Scanner: unmitigated order blocks are read from the existing per-timeframe scan state; mitigated zones, wrong zone kinds and a missing quality score are all handled correctly (2026-12-25 addition)',()=>{
+  T('Market Scanner: a pure unmitigated order block now requires BOTH zero price touches and no liquidity swept nearby since formation — a touched zone, a zone with a nearby sweep, a mitigated zone and the wrong zone kind are all excluded even when Z.end is still null (2026-12-26 revision)',()=>{
     const key='SELFTEST_SCANUSDT';
     try{
-      const n=40;
+      const n=40, atr=new Array(n).fill(2), sweepAt=new Array(n).fill(null);
+      sweepAt[25]={lvl:201};                                               // sits inside the swept-OB fixture's range, nowhere near the others
       const F={ zones:[
-        {kind:'OB',dir:1,top:105,bot:100,born:5,end:null,tb:[1,2],q:72},   // unmitigated bullish OB, 2 touches
-        {kind:'OB',dir:-1,top:120,bot:115,born:3,end:20,tb:[]},            // mitigated -> must be excluded
-        {kind:'FVG',dir:1,top:50,bot:48,born:2,end:null,tb:[]},            // wrong kind -> must be excluded
-        {kind:'OB',dir:-1,top:130,bot:125,born:35,end:null,tb:[],q:null}   // unmitigated, no q set -> defaults to 50
-      ], ema99:new Array(n).fill(100), ema200:new Array(n).fill(100), C:new Array(n).fill(101), n };
+        {kind:'OB',dir:1,top:105,bot:100,born:5,end:null,tb:[],q:72},      // A: zero touches, no nearby sweep -> must pass
+        {kind:'OB',dir:1,top:105,bot:100,born:5,end:null,tb:[1,2],q:72},   // B: same range, but touched -> must be excluded even though end is still null
+        {kind:'OB',dir:-1,top:120,bot:115,born:3,end:20,tb:[]},           // C: mitigated (end set) -> excluded
+        {kind:'FVG',dir:1,top:50,bot:48,born:2,end:null,tb:[]},           // D: wrong kind -> excluded
+        {kind:'OB',dir:-1,top:130,bot:125,born:35,end:null,tb:[],q:null}, // E: zero touches, no nearby sweep, no q set -> passes, defaults to 50
+        {kind:'OB',dir:1,top:203,bot:200,born:10,end:null,tb:[],q:80}     // F: zero touches, BUT liquidity swept nearby at bar 25 -> excluded
+      ], ema99:new Array(n).fill(100), ema200:new Array(n).fill(100), C:new Array(n).fill(101), atr, sweepAt, n };
       MK.syms.set(key,{sym:key,base:'SELFTEST',stale:false,tfEv:{'5m':{ok:true,deep:{rep:{F,t:n-1}}}}});
       const rows=scanOB().filter(r=>r.sym===key);
-      const r1=rows.find(r=>r.top===105), r2=rows.find(r=>r.top===130);
-      return {ok:rows.length===2&&!!r1&&r1.dir===1&&r1.q===72&&r1.touches===2&&!!r2&&r2.q===50,
-        detail:rows.length+' row(s) found (want 2) · q='+(r1&&r1.q)+'/'+(r2&&r2.q)+' (want 72/50)'};
+      const rA=rows.find(r=>r.top===105), rE=rows.find(r=>r.top===130);
+      return {ok:rows.length===2&&!!rA&&rA.q===72&&!!rE&&rE.q===50,
+        detail:rows.length+' row(s) found (want 2: untouched-unswept + untouched-unswept-no-q) · q='+(rA&&rA.q)+'/'+(rE&&rE.q)+' (want 72/50)'};
     } finally { MK.syms.delete(key); }
   });
-  T('Market Scanner: EMA 99/200 golden and death crossovers are found at the correct bar with the right age and direction; stale coins are skipped (2026-12-25 addition)',()=>{
-    const keyG='SELFTEST_GOLDUSDT', keyD='SELFTEST_DEATHUSDT', keyS='SELFTEST_STALEUSDT';
+  T('Market Scanner: a confirmed EMA 99/200 crossover is only reported while fresh (within EMA_FRESH_BARS candles) and disappears once it goes stale; an "approaching" cross is flagged only on genuine multi-point narrowing, never on EMAs that are merely close but flat; stale coins are skipped (2026-12-26 revision)',()=>{
+    const keyG='SELFTEST_GOLDUSDT', keyS2='SELFTEST_STALECROSSUSDT', keyA='SELFTEST_APPRUSDT', keyF='SELFTEST_FLATCLOSEUSDT', keyStale='SELFTEST_STALEUSDT';
     try{
-      const n=60, mkF=(flipAt,upAfter)=>{ const a=new Array(n),b=new Array(n).fill(100); for(let i=0;i<n;i++) a[i]=i<flipAt?(upAfter?90:110):(upAfter?110:90); return {ema99:a,ema200:b,C:new Array(n).fill(101),n}; };
-      const Fg=mkF(30,true), Fd=mkF(20,false);
+      const n=60, atr=new Array(n).fill(1);
+      // fresh confirmed golden cross: flips 2 candles before the last bar (age 2 <= EMA_FRESH_BARS)
+      const mkFlip=(flipAt,upAfter)=>{ const a=new Array(n),b=new Array(n).fill(100); for(let i=0;i<n;i++) a[i]=i<flipAt?(upAfter?90:110):(upAfter?110:90); return {ema99:a,ema200:b,C:new Array(n).fill(101),atr,n}; };
+      const Fg=mkFlip(n-1-2,true);                                         // golden cross 2 candles ago -> still fresh
+      const Fs=mkFlip(n-1-30,true);                                        // golden cross 30 candles ago -> must now be excluded entirely (old bug: used to still show)
+      // approaching: ema99 below ema200 (sNow=-1, bearish config), gap genuinely narrowing toward zero over the last few bars -> should flag an approaching GOLDEN cross
+      const Fa={ ema99:new Array(n), ema200:new Array(n).fill(100), C:new Array(n).fill(101), atr, n };
+      for(let i=0;i<n;i++){ const k=Math.max(0,n-1-i); Fa.ema99[i]=100-(0.1+k*0.25); }  // gap shrinks every bar going into t, below on both sides, never actually crosses
+      // flat-but-close: same small constant gap the whole way -> close, but NOT narrowing -> must NOT be flagged approaching
+      const Ff={ ema99:new Array(n).fill(99.7), ema200:new Array(n).fill(100), C:new Array(n).fill(101), atr, n };
       MK.syms.set(keyG,{sym:keyG,base:'GOLD',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fg,t:n-1}}}}});
-      MK.syms.set(keyD,{sym:keyD,base:'DEATH',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fd,t:n-1}}}}});
-      MK.syms.set(keyS,{sym:keyS,base:'STALE',stale:true,tfEv:{'1h':{ok:true,deep:{rep:{F:Fg,t:n-1}}}}});
-      const rows=scanEMA(), g=rows.find(r=>r.sym===keyG), d=rows.find(r=>r.sym===keyD), s=rows.find(r=>r.sym===keyS);
-      return {ok:!!g&&g.type==='GOLDEN'&&g.dir===1&&g.age===(n-1-30)&&!!d&&d.type==='DEATH'&&d.dir===-1&&d.age===(n-1-20)&&!s,
-        detail:'golden age '+(g&&g.age)+' (want '+(n-1-30)+') · death age '+(d&&d.age)+' (want '+(n-1-20)+') · stale coin excluded '+!s};
-    } finally { MK.syms.delete(keyG); MK.syms.delete(keyD); MK.syms.delete(keyS); }
+      MK.syms.set(keyS2,{sym:keyS2,base:'STALECROSS',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fs,t:n-1}}}}});
+      MK.syms.set(keyA,{sym:keyA,base:'APPR',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Fa,t:n-1}}}}});
+      MK.syms.set(keyF,{sym:keyF,base:'FLATCLOSE',stale:false,tfEv:{'1h':{ok:true,deep:{rep:{F:Ff,t:n-1}}}}});
+      MK.syms.set(keyStale,{sym:keyStale,base:'STALE',stale:true,tfEv:{'1h':{ok:true,deep:{rep:{F:Fg,t:n-1}}}}});
+      const rows=scanEMA();
+      const g=rows.find(r=>r.sym===keyG), s2=rows.find(r=>r.sym===keyS2), a=rows.find(r=>r.sym===keyA), f=rows.find(r=>r.sym===keyF), st=rows.find(r=>r.sym===keyStale);
+      return {ok:!!g&&g.stage==='confirmed'&&g.type==='GOLDEN'&&g.dir===1&&g.age===2&&!s2&&!!a&&a.stage==='approaching'&&a.type==='GOLDEN'&&a.dir===1&&!f&&!st,
+        detail:'fresh confirmed shown '+!!g+' (age '+(g&&g.age)+', want 2) · stale confirmed excluded '+!s2+' · approaching golden flagged '+!!a+' · flat-close NOT flagged '+!f+' · stale coin excluded '+!st};
+    } finally { MK.syms.delete(keyG); MK.syms.delete(keyS2); MK.syms.delete(keyA); MK.syms.delete(keyF); MK.syms.delete(keyStale); }
   });
   T('Market Scanner: the Scanner tab renders both tables from live scan state and its direction/timeframe/search filters narrow results without throwing (2026-12-25 addition)',()=>{
     const key='RENDERTESTUSDT';
@@ -14659,8 +14709,8 @@ function runSelfTest(){
       UI.scanTf='4h';
       renderScan();
       const miss=$('obList').innerHTML;
-      return {ok:hit.includes('RENDERTEST')&&hit.includes('66')&&miss.includes('No unmitigated order blocks'),
-        detail:'matching filter renders the row '+hit.includes('RENDERTEST')+' · non-matching timeframe shows the empty state '+miss.includes('No unmitigated')};
+      return {ok:hit.includes('RENDERTEST')&&hit.includes('66')&&miss.includes('No pure unmitigated order blocks'),
+        detail:'matching filter renders the row '+hit.includes('RENDERTEST')+' · non-matching timeframe shows the empty state '+miss.includes('No pure unmitigated')};
     } finally { MK.syms.delete(key); UI.scanQ=savedQ; UI.scanTf=savedTf; UI.scanDir=savedDir; renderScan(); }
   });
   T('Chart indicators: chartInd() agrees exactly with the engine\'s own emaArr/rsiArr/macdArr/qSma/qStd helpers run on the same closes (2026-12-25 addition)',()=>{
@@ -15691,7 +15741,7 @@ function bind(){ fillEngineFilter();
   window.addEventListener('resize',()=>{ if(UI.sel) renderDetail(); });
 }
 /* BUILD STAMP — the version line under the logo (and on the start screen) states what this file contains, so an old copy can be told from a new one at a glance */
-const APP_BUILD='v60.3 · 2026-12-25';
+const APP_BUILD='v60.4 · 2026-12-26';
 function stampBuild(){ try{ const txt=APP_BUILD+' · APEX · '+ENGINE_ALL.length+' engines · guard · measured edge · self-learning playbook · pattern memory · range scenarios'; document.querySelectorAll('.brand small,.boot-overlay small').forEach(el=>{ el.textContent=txt; }); document.title='ORBIT AI '+APP_BUILD.split(' ')[0]; const hb=document.getElementById('hBuild'); if(hb){ hb.innerHTML='<span>'+APP_BUILD.split(' ')[0]+'</span><span class="bx"> · SCENARIOS · '+ENGINE_ALL.length+'</span>'; hb.title=txt; } }catch(e){} }
 /* MOTION — full (default) · light (entrances and transitions only, no endless animations: gentler on a battery) · off.  The system's own "reduce motion" always wins (style.css). */
 function applyMotion(){ try{ const b=document.body; b.classList.toggle('mo-off',SET.motion==='off'); b.classList.toggle('mo-lite',SET.motion==='light'); }catch(e){} }
